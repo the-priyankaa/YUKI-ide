@@ -193,14 +193,42 @@ class TestPassthrough(unittest.TestCase):
         self.assertIn("\x07", seq)
 
     def test_build_passthrough_sequence_roundtrip(self):
-        path = tempfile.mktemp()
-        with open(path, "wb") as f:
+        from unittest import mock
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as f:
             f.write(b"\xff\xd8\xfffake-jpeg")
-        try:
+            path = f.name
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        with mock.patch.object(imageviewer, "graphics_available", return_value="kitty"):
             seq = imageviewer.build_passthrough_sequence(path, "jpeg")
-            self.assertIn("\x1b_G", seq)
-        finally:
-            os.unlink(path)
+        self.assertIsInstance(seq, (str, bytes))
+        raw = seq.encode("latin-1") if isinstance(seq, str) else seq
+        self.assertIn(b"\x1b_G", raw)
+        self.assertIn(b"a=T", raw)
+
+    def test_build_passthrough_sequence_iterm(self):
+        from unittest import mock
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as f:
+            f.write(b"\xff\xd8\xfffake-jpeg")
+            path = f.name
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        with mock.patch.object(imageviewer, "graphics_available", return_value="iterm"):
+            seq = imageviewer.build_passthrough_sequence(path, "jpeg")
+        raw = seq.encode("latin-1") if isinstance(seq, str) else seq
+        self.assertIn(b"\x1b]1337;File=", raw)
+        self.assertIn(b"inline=1", raw)
+
+    def test_build_passthrough_sequence_unavailable(self):
+        from unittest import mock
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as f:
+            f.write(b"\xff\xd8\xfffake-jpeg")
+            path = f.name
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        with mock.patch.object(imageviewer, "graphics_available", return_value=None):
+            with self.assertRaises(ValueError):
+                imageviewer.build_passthrough_sequence(path, "jpeg")
 
     def test_graphics_available_env(self):
         # ensure the function inspects env without crashing

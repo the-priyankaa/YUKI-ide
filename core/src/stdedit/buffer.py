@@ -18,6 +18,7 @@ from .storage.mapped import MappedLines
 from .undo import UndoManager
 from .clipboard import sys_copy, sys_paste
 from .imageviewer import detect_format_path
+from .render import str_width, width_to_index_ceil
 
 DEFAULT_LARGE_FILE_BYTES = 8 * 1024 * 1024
 BRACKET_PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -25,6 +26,22 @@ CLOSING_TO_OPENING = {v: k for k, v in BRACKET_PAIRS.items()}
 
 
 _COALESCE_ACTIONS = {"insert_char", "backspace_char", "delete_char"}
+
+
+def yuki_core_enabled() -> bool:
+    """Whether the native C core may serve large-file editing.
+
+    Controlled by the ``YUKI_CORE`` env var: unset or ``1`` enables it,
+    ``0`` keeps the pure-Python path. The library is only loaded on demand,
+    so the default-off Python path works even when libyuki.so is absent.
+    """
+    val = os.environ.get("YUKI_CORE")
+    if val is None or val.strip() == "":
+        return True
+    try:
+        return int(val) != 0
+    except ValueError:
+        return val.strip().lower() not in {"0", "off", "false", "no"}
 
 
 class Buffer:
@@ -69,6 +86,10 @@ class Buffer:
 
     @lines.setter
     def lines(self, value):
+        if value is not self._lines:
+            close = getattr(self._lines, "close", None)
+            if close is not None:
+                close()
         # Keep the fast list representation for ordinary documents.  Large
         # documents use CompactLines so RAM is not dominated by one Python
         # string object per source line.
@@ -82,6 +103,20 @@ class Buffer:
             self._lines = CompactLines(value, enc)
         else:
             self._lines = value
+
+    def _close_storage(self) -> None:
+        """Explicitly release the current backing store before replacement.
+
+        MappedLines owns a live mmap and its materialize callback historically
+        formed a reference cycle with Buffer, so relying on ``__del__``/GC
+        could retain old file mappings across reloads.  CoreLines also owns
+        native mmap regions through its C document.  Close either backend
+        deterministically before installing a new document.
+        """
+        current = self._lines
+        close = getattr(current, "close", None)
+        if close is not None:
+            close()
 
     def _materialize_mapped(self):
         if not isinstance(self._lines, MappedLines):
@@ -165,6 +200,9 @@ class Buffer:
         return encoding, bom_len, newline, size
 
     def load(self, path: str) -> None:
+        # Reloads are ownership boundaries: release any old mmap/native store
+        # before the new document is retained.
+        self._close_storage()
         self.image_format = None
         self.image_path = None
         self.load_error = None
@@ -191,8 +229,6 @@ class Buffer:
 
         try:
             file_size = os.path.getsize(path)
-            with open(path, "rb") as f:
-                raw = f.read()
         except FileNotFoundError:
             raise  # let callers treat a missing file as an empty/new file
         except (OSError, ValueError) as exc:
@@ -205,10 +241,30 @@ class Buffer:
         is_large = bool(self.large_file_threshold and file_size >= self.large_file_threshold)
 
         if is_large:
-            encoding, bom_len, newline, _ = self._detect_streamed_encoding(path)
+            # Large file: never slurp the whole file into Python (`raw =
+            # f.read()` would duplicate a 100MB+ disk file in RAM). Stream the
+            # encoding probe; the backend (C mmap or MappedLines) maps the file
+            # disk-backed so only read/edited pages become resident.
+            try:
+                encoding, bom_len, newline, _ = self._detect_streamed_encoding(path)
+            except FileNotFoundError:
+                raise
+            except (OSError, ValueError) as exc:
+                self._set_inert(f"Cannot read file: {exc}")
+                self.filename = path
+                return
             self.encoding = encoding
             self.newline = newline
         else:
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+            except FileNotFoundError:
+                raise  # let callers treat a missing file as an empty/new file
+            except (OSError, ValueError) as exc:
+                self._set_inert(f"Cannot read file: {exc}")
+                self.filename = path
+                return
             encoding = "utf-8"
             bom_len = 0
             # Decode the *whole* buffer with the BOM-aware codec so a UTF-16/32
@@ -242,11 +298,35 @@ class Buffer:
         self.large_file_mode = is_large
 
         if is_large and encoding in {"utf-8", "utf-8-sig", "latin-1"}:
-            # Start in a disk-backed representation. This keeps opening/
-            # browsing a 100+ MB file from duplicating the entire document in
-            # Python memory. The first edit materializes to CompactLines.
-            self._lines = MappedLines(path, "utf-8" if encoding == "utf-8-sig" else encoding, self._materialize_mapped)
-            self._content_chars = file_size
+            if yuki_core_enabled():
+                from .cstore import open_core_lines, create_core_lines
+                if newline == "\n":
+                    # Native C-backed store, loaded zero-copy via mmap: the file
+                    # stays disk-backed with OS-managed residency (no app-owned
+                    # full-file heap copy). C already uses '\n' separators, so
+                    # the bytes map straight across with no whole-file copy.
+                    self._lines = open_core_lines(
+                        path,
+                        "utf-8" if encoding == "utf-8-sig" else encoding,
+                    )
+                    self._content_chars = file_size
+                else:
+                    # CRLF file: keep the exact pre-existing heap path (normalize
+                    # CRLF -> LF so byte-offset math / search stay consistent).
+                    # This is the only large-file case that still reads the file,
+                    # so the common '\n' case above avoids f.read() entirely.
+                    with open(path, "rb") as _f:
+                        raw = _f.read()
+                    body = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                    self._lines = create_core_lines(body,
+                                                    "utf-8" if encoding == "utf-8-sig" else encoding)
+                    self._content_chars = len(body)
+            else:
+                # Start in a disk-backed representation. This keeps opening/
+                # browsing a 100+ MB file from duplicating the entire document
+                # in Python memory. The first edit materializes to CompactLines.
+                self._lines = MappedLines(path, "utf-8" if encoding == "utf-8-sig" else encoding, self._materialize_mapped)
+                self._content_chars = file_size
         else:
             text = raw[bom_len:].decode(encoding)
             text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -278,17 +358,107 @@ class Buffer:
             enc = "utf-8" if self.encoding == "utf-8-sig" else self.encoding
             if target == self.filename and not self.modified:
                 pass
+            elif target == self.filename and self.modified:
+                # Saving an edited mmap-backed doc over its own backing file.
+                # A direct open(target,"wb") would truncate the file a live
+                # MappedLines mmap still points at — SIGBUS on the next access.
+                # Write to a sibling temp file, then atomically replace.
+                self._save_mmap_atomic(target, enc)
             else:
                 self._write_encoded(target, enc)
         elif isinstance(self._lines, CompactLines):
             enc = "utf-8" if self.encoding == "utf-8-sig" else self.encoding
             self._write_encoded(target, enc)
         else:
-            text = self.newline.join(self._lines)
-            with open(target, "w", encoding=self.encoding, newline="") as f:
-                f.write(text)
+            from .cstore import CoreLines
+            if isinstance(self._lines, CoreLines):
+                lines = self._lines
+                if self.newline == "\n" and self.encoding not in {"utf-8-sig"}:
+                    if getattr(lines, "_mmap", False):
+                        # Save-to-self of an mmap-backed doc is unsafe via a
+                        # direct open(target,"wb"): truncating the file would
+                        # SIGBUS the borrowed leaves pointing into the mapping.
+                        # Write to a sibling temp file, then atomically replace.
+                        self._save_mmap_atomic(target, None)
+                    else:
+                        lines._lib.yk_save(lines._doc, os.fsencode(target))
+                else:
+                    enc = "utf-8" if self.encoding == "utf-8-sig" else self.encoding
+                    if getattr(lines, "_mmap", False):
+                        self._save_mmap_atomic(target, enc)
+                    else:
+                        self._write_encoded(target, enc)
+            else:
+                text = self.newline.join(self._lines)
+                with open(target, "w", encoding=self.encoding, newline="") as f:
+                    f.write(text)
         self.filename = target
         self.modified = False
+
+    def _save_mmap_atomic(self, target: str, enc: Optional[str]) -> None:
+        """Save an mmap-backed store to *target* without truncating the backing
+        mapping: write to a sibling temp file, then os.replace over *target*.
+        Native (enc=None) or Python _write_encoded (enc set). The temp file is
+        fsync'd and has its mode + xattrs copied from *target* before the
+        rename (which creates a new inode; losing hard links on rename-over is
+        an accepted tradeoff)."""
+        import tempfile as _tempfile
+        dirn = os.path.dirname(os.path.abspath(target))
+        fd, tmp = _tempfile.mkstemp(prefix=".yuki-save-", dir=dirn)
+        os.close(fd)
+        try:
+            if enc is None:
+                if self._lines._lib.yk_save(self._lines._doc, os.fsencode(tmp)) != 0:
+                    raise OSError(f"yk_save failed for {tmp}")
+            else:
+                self._write_encoded(tmp, enc)
+            # Persistent-duration fsync: the write above may have opened and
+            # closed tmp itself, so flush the finished file to disk now to
+            # guarantee the rename never publishes a partially-written file.
+            try:
+                ffd = os.open(tmp, os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
+                try:
+                    os.fsync(ffd)
+                finally:
+                    os.close(ffd)
+            except OSError:
+                pass  # fsync unsupported here (e.g. some virtual filesystems)
+            try:
+                mode = os.stat(target).st_mode
+                os.chmod(tmp, mode)
+            except OSError:
+                pass  # new target: leave mkstemp's default mode
+            self._copy_xattrs(target, tmp)
+            os.replace(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _copy_xattrs(source: str, dest: str) -> None:
+        """Best-effort copy of the *source*'s extended attributes onto *dest*.
+
+        One unreadable/unsupported attribute must not block the save, so every
+        step is isolated. Platforms without os.listxattr (e.g. Android) skip
+        the whole copy."""
+        if not hasattr(os, "listxattr"):
+            return
+        try:
+            names = os.listxattr(source)
+        except OSError:
+            return
+        for name in names:
+            try:
+                value = os.getxattr(source, name)
+            except OSError:
+                continue
+            try:
+                os.setxattr(dest, name, value)
+            except OSError:
+                continue
 
     def _write_encoded(self, target: str, enc: str) -> None:
         newline = self.newline.encode(enc)
@@ -314,6 +484,9 @@ class Buffer:
             return len(self._lines._data)
         if isinstance(self._lines, MappedLines):
             return os.path.getsize(self.filename) if self.filename else self._content_chars
+        from .cstore import CoreLines
+        if isinstance(self._lines, CoreLines):
+            return self._lines._total()
         return self._content_chars + max(0, len(self.lines) - 1)
 
     def _set_content_chars(self, value: int) -> None:
@@ -326,7 +499,11 @@ class Buffer:
         if isinstance(self._lines, CompactLines):
             self._content_chars = sum(len(line) for line in self._lines)
         else:
-            self._set_content_chars(sum(len(line) for line in self.lines))
+            from .cstore import CoreLines
+            if isinstance(self._lines, CoreLines):
+                self._set_content_chars(self._lines._total())
+            else:
+                self._set_content_chars(sum(len(line) for line in self.lines))
 
     def line_count(self) -> int:
         return len(self.lines)
@@ -387,6 +564,14 @@ class Buffer:
         """
         if not query:
             return None
+
+        # Native C path for large-file (CoreLines) mode. The search streams
+        # over the byte document; the result is translated back into
+        # (line, char-col) coordinates so callers observe identical semantics.
+        from .cstore import CoreLines
+        if isinstance(self._lines, CoreLines):
+            return self._find_next_core(query)
+
         q = query.lower()
         line_count = len(self.lines)
 
@@ -416,6 +601,77 @@ class Buffer:
 
         return None
 
+    def _find_next_core(self, query: str) -> Optional[Tuple[int, int, int]]:
+        """Native (CoreLines) twin of :meth:`find_next`.
+
+        The native search works over byte offsets, so we translate the char
+        cursor to byte offsets, search forward then wrap (each bounded to a
+        single-line result like the Python oracle), and convert the matching
+        byte offset back to (line, char-col).
+        """
+        lines = self._lines
+        enc = lines._enc
+
+        # Fast path: common case is a needle on (or after the cursor within)
+        # the current line, which is already decoded and cached. Handle it in
+        # pure Python (one cached line access + str.find) exactly like the
+        # list-based oracle, and only fall through to the native stream when
+        # there is no current-line match. This avoids the per-call FFI cost of
+        # the native path for the overwhelmingly common in-viewport search.
+        q = query.lower()
+        line_str = lines._geti(self.cursor_y)
+        start = line_str.lower().find(q, self.cursor_x + 1)
+        if start >= 0:
+            self.move_to(start, self.cursor_y)
+            return (self.cursor_y, start, start + len(query))
+
+        total = lines._total()
+
+        y = self.cursor_y
+        line_str = lines._geti(y)
+        line_start = lines._off(y)
+
+        # Python searches from cursor_x + 1 (exclusive of the current char)
+        # forward over the whole buffer...
+        # Use char-index slicing on the decoded line, then encode, so multibyte
+        # / combining characters map to the correct byte offset.
+        forward_char = min(self.cursor_x + 1, len(line_str))
+        forward_start = line_start + len(line_str[:forward_char].encode(enc, "surrogateescape"))
+        # ...and wraps from the top up to (excluding) the cursor char.
+        wrap_char = min(self.cursor_x, len(line_str))
+        wrap_end = line_start + len(line_str[:wrap_char].encode(enc, "surrogateescape"))
+
+        for start, end in ((forward_start, total), (0, wrap_end)):
+            loc = self._single_line_match_core(lines, enc, query, start, end)
+            if loc is not None:
+                match_y, start_col = loc
+                self.move_to(start_col, match_y)
+                return (match_y, start_col, start_col + len(query))
+        return None
+
+    @staticmethod
+    def _single_line_match_core(lines, enc, query, start, end):
+        """First single-line byte match of *query* in [start, end).
+
+        Returns ``(line, char_col)``, or ``None``. Rejects matches that span a
+        newline (the Python oracle never produces those) and resumes the scan.
+        """
+        while True:
+            hit = lines.find_raw(query, start, end)
+            if hit is None:
+                return None
+            pos, blen = hit
+            byte_y = lines._byte_to_line(pos)
+            if lines._byte_to_line(pos + blen - 1) != byte_y:
+                start = pos + 1
+                continue
+            line_start = lines._off(byte_y)
+            within = pos - line_start
+            line_str = lines._geti(byte_y)
+            prefix_bytes = line_str.encode(enc, "surrogateescape")[:within]
+            start_col = len(prefix_bytes.decode(enc, "surrogateescape"))
+            return (byte_y, start_col)
+
     def update_scroll(self, viewport_height: int, viewport_width: int) -> None:
         """Keep cursor within the visible viewport. Called by the TUI each frame."""
         if self.cursor_y < self.scroll_y:
@@ -423,10 +679,16 @@ class Buffer:
         elif self.cursor_y >= self.scroll_y + viewport_height:
             self.scroll_y = self.cursor_y - viewport_height + 1
 
+        # x-scroll — width-aware so scroll_x never lands inside a wide glyph
+        line = self.lines[self.cursor_y]
         if self.cursor_x < self.scroll_x:
             self.scroll_x = self.cursor_x
-        elif self.cursor_x >= self.scroll_x + viewport_width:
-            self.scroll_x = self.cursor_x - viewport_width + 1
+        else:
+            visible_width = str_width(line[self.scroll_x:self.cursor_x])
+            if visible_width >= viewport_width:
+                # CEILING: include the wide char at the right edge
+                target_display = str_width(line[:self.cursor_x]) - viewport_width + 1
+                self.scroll_x = width_to_index_ceil(line, target_display)
 
     def _selection_guard(self, extend_selection: bool) -> None:
         if extend_selection:
@@ -459,11 +721,27 @@ class Buffer:
         return True
 
     def undo(self) -> bool:
+        from .cstore import CoreLines
+        if isinstance(self._lines, CoreLines):
+            worked = self._lines.undo()
+            if worked:
+                self.clamp_cursor()
+                self._refresh_content_chars()
+                self.modified = True
+            return worked
         return self._restore_snapshot(
             self.undo_mgr.undo(self.lines, self.cursor_x, self.cursor_y)
         )
 
     def redo(self) -> bool:
+        from .cstore import CoreLines
+        if isinstance(self._lines, CoreLines):
+            worked = self._lines.redo()
+            if worked:
+                self.clamp_cursor()
+                self._refresh_content_chars()
+                self.modified = True
+            return worked
         return self._restore_snapshot(
             self.undo_mgr.redo(self.lines, self.cursor_x, self.cursor_y)
         )

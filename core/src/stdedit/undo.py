@@ -7,9 +7,10 @@ files cannot retain hundreds of whole-buffer snapshots indefinitely.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 import sys
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 MAX_HISTORY = 500
 DEFAULT_HISTORY_BYTES = 32 * 1024 * 1024
@@ -36,8 +37,8 @@ class UndoManager:
         max_history: int = MAX_HISTORY,
         max_bytes: int = DEFAULT_HISTORY_BYTES,
     ) -> None:
-        self._undo_stack: List[Snapshot] = []
-        self._redo_stack: List[Snapshot] = []
+        self._undo_stack: "deque[Snapshot]" = deque()
+        self._redo_stack: "deque[Snapshot]" = deque()
         self._max_history = max(0, max_history)
         self._max_bytes = max(0, max_bytes)
         self._history_bytes = 0
@@ -64,9 +65,9 @@ class UndoManager:
             # Preserve recent redo information when possible, but discard the
             # oldest undo state first because it is least useful.
             if self._undo_stack:
-                oldest = self._undo_stack.pop(0)
+                oldest = self._undo_stack.popleft()
             else:
-                oldest = self._redo_stack.pop(0)
+                oldest = self._redo_stack.popleft()
             self._history_bytes -= oldest.estimated_bytes
 
     def checkpoint(self, lines: List[str], cursor_x: int, cursor_y: int) -> None:

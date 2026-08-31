@@ -11,15 +11,17 @@ import mmap
 import os
 from typing import Callable, Iterator
 
+from .linecache import LineCache
+
 
 class MappedLines:
-    __slots__ = ("_path", "_encoding", "_mm", "_starts", "_materialize")
+    __slots__ = ("_path", "_encoding", "_mm", "_starts", "_materialize", "_cache")
 
     def __init__(self, path: str, encoding: str, materialize: Callable[[], object]) -> None:
         self._path = path
         self._encoding = encoding
         self._materialize = materialize
-        self._starts = self._build_index(path)
+        self._cache = LineCache()
         self._mm = None
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -27,32 +29,40 @@ class MappedLines:
             self._mm = mmap.mmap(fd, size, access=mmap.ACCESS_READ) if size else None
         finally:
             os.close(fd)
+        # Build the newline index directly off the mapping. The old path did a
+        # separate open()+read() over the whole file; scanning the mapped bytes
+        # avoids a second full-file read of the same content.
+        self._starts = self._build_index(self._mm)
+        # After indexing, drop the just-scanned pages back out of RSS. They
+        # stay in the page cache and are reclaimed on next access, so this only
+        # avoids holding the whole file resident up-front. Guarded because
+        # madvise() is unavailable on Windows and some filesystems reject it.
+        if self._mm is not None and hasattr(mmap.mmap, "madvise"):
+            try:
+                self._mm.madvise(mmap.MADV_DONTNEED)
+            except (OSError, ValueError):
+                pass
 
     @staticmethod
-    def _build_index(path: str):
-        size = os.path.getsize(path)
+    def _build_index(view) -> "array":
+        """Scan *view* (a bytes-like buffer or mmap) for line starts.
+
+        Produces the same offsets regardless of whether the caller feeds the
+        mapped buffer or an equivalent in-memory byte string, so the result is
+        identical to the historical read()-based scan.
+        """
+        size = len(view)
         IndexType = "I" if size <= 0xFFFFFFFF else "Q"
         starts = array(IndexType, [0])
         if size == 0:
             return starts
-        pos = 0
-        carry = b""
-        with open(path, "rb") as f:
-            while True:
-                chunk = f.read(1024 * 1024)
-                if not chunk:
-                    break
-                data = carry + chunk
-                base = pos - len(carry)
-                off = 0
-                while True:
-                    nl = data.find(b"\n", off)
-                    if nl < 0:
-                        break
-                    starts.append(base + nl + 1)
-                    off = nl + 1
-                carry = data[off:]
-                pos += len(chunk)
+        off = 0
+        while True:
+            nl = view.find(b"\n", off)
+            if nl < 0:
+                break
+            starts.append(nl + 1)
+            off = nl + 1
         # A trailing newline already creates the final empty line by the
         # appended file-end offset. A non-newline file does not need another.
         return starts
@@ -74,10 +84,18 @@ class MappedLines:
     def __getitem__(self, idx):
         if isinstance(idx, slice):
             return [self[i] for i in range(*idx.indices(len(self)))]
+        # Normalise so cache keys are stable regardless of caller sign.
+        if idx < 0:
+            idx += len(self)
+        cached = self._cache.get(idx)
+        if cached is not None:
+            return cached
         start, end = self._bounds(idx)
         if self._mm is None:
             return ""
-        return self._mm[start:end].decode(self._encoding)
+        value = self._mm[start:end].decode(self._encoding)
+        self._cache.put(idx, value)
+        return value
 
     def _editable(self):
         return self._materialize()
@@ -107,3 +125,4 @@ class MappedLines:
         if self._mm is not None:
             self._mm.close()
             self._mm = None
+        self._cache.clear()

@@ -13,6 +13,13 @@ import argparse
 import os
 import sys
 
+# Capture the bare-interpreter RSS floor BEFORE any app module is imported,
+# so the RAM meter can split process RSS into the python3 interpreter vs the
+# editor's own allocations. perf.py imports only stdlib os/sys/time.
+from .perf import capture_interp_base
+
+_APP_INTERP_BASE_BYTES = capture_interp_base()
+
 from .buffer import Buffer
 from . import tui
 from .extensions import discover, extension_dirs

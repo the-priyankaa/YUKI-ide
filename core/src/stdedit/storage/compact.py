@@ -10,16 +10,19 @@ from __future__ import annotations
 from array import array
 from typing import Iterator, Sequence, Union
 
+from .linecache import LineCache
+
 LineIndex = Union[int, slice]
 
 
 class CompactLines:
-    __slots__ = ("_data", "_starts", "_encoding")
+    __slots__ = ("_data", "_starts", "_encoding", "_cache")
 
     def __init__(self, lines: Sequence[str], encoding: str = "utf-8") -> None:
         self._encoding = encoding
         self._data = bytearray()
         self._starts = array("I", [0])
+        self._cache = LineCache()
         for i, line in enumerate(lines):
             if i:
                 self._data.append(10)
@@ -47,8 +50,13 @@ class CompactLines:
     def __getitem__(self, idx: LineIndex):
         if isinstance(idx, slice):
             return [self[i] for i in range(*idx.indices(len(self)))]
+        cached = self._cache.get(idx)
+        if cached is not None:
+            return cached
         start, end = self._bounds(idx)
-        return bytes(self._data[start:end]).decode(self._encoding)
+        value = bytes(self._data[start:end]).decode(self._encoding)
+        self._cache.put(idx, value)
+        return value
 
     def __setitem__(self, idx: int, value: str) -> None:
         start, end = self._bounds(idx)
@@ -58,6 +66,9 @@ class CompactLines:
         if delta:
             for j in range(idx + 1, len(self._starts)):
                 self._starts[j] += delta
+        # In-place, same-index edit: refresh exactly this entry, other indices
+        # are unaffected.
+        self._cache.invalidate(idx)
 
     def insert(self, idx: int, value: str) -> None:
         n = len(self)
@@ -72,6 +83,9 @@ class CompactLines:
             elif len(self._data) == 0:
                 self._starts[0] = 0
             self._data.extend(encoded)
+            # Inserting shifts only the new tail; no existing index is stale,
+            # but invalidate_from(idx) is still correct (drops nothing here).
+            self._cache.invalidate_from(idx)
             return
         pos = self._starts[idx]
         chunk = encoded + b"\n"
@@ -80,6 +94,8 @@ class CompactLines:
         self._starts[idx + 1:idx + 1] = array(self._starts.typecode, [pos + len(chunk)])
         for j in range(idx + 2, len(self._starts)):
             self._starts[j] += len(chunk)
+        # Insert shifts the index->content mapping for every later line.
+        self._cache.invalidate_from(idx)
 
     def __delitem__(self, idx: LineIndex) -> None:
         if isinstance(idx, slice):
@@ -102,6 +118,8 @@ class CompactLines:
                 self._starts[j] -= delta
             if len(self._starts) == 0:
                 self._starts = array("I", [0])
+            # Deletion removes start_i..end_i and shifts every later index.
+            self._cache.invalidate_from(start_i)
             return
         start, end = self._bounds(idx)
         if idx < len(self) - 1:
@@ -113,6 +131,8 @@ class CompactLines:
             self._starts[j] -= delta
         if len(self._starts) == 0:
             self._starts = array("I", [0])
+        # Deletion shifts the index->content mapping for every later line.
+        self._cache.invalidate_from(idx)
 
     def __iter__(self) -> Iterator[str]:
         for i in range(len(self)):

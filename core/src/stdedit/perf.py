@@ -50,14 +50,43 @@ def format_bytes(value: Optional[int]) -> str:
     return "RAM --"
 
 
+# The RAM meter splits process RSS into the bare interpreter floor and the
+# editor's own allocations. ``APP_INTERP_BASE_BYTES`` captures the earliest
+# ``python3`` RSS before any app module is imported; set from the entry point
+# (stdedit/main.py) so "app" is everything the editor adds on top.
+APP_INTERP_BASE_BYTES: Optional[int] = None
+
+
+def capture_interp_base() -> int:
+    """Sample the bare-interpreter RSS floor at the earliest app entry."""
+    global APP_INTERP_BASE_BYTES
+    base = rss_bytes() or 0
+    APP_INTERP_BASE_BYTES = base
+    return base
+
+
 class PerfMeter:
-    """Low-frequency RSS + frame timing sampler."""
+    """Low-frequency RSS + frame timing sampler.
+
+    Samples RSS (``rss``, total process) and also exposes ``app_bytes``, the
+    process RSS minus the bare-interpreter floor captured at startup, and
+    ``interp_bytes``, the floor itself.
+    """
 
     def __init__(self, interval: float = 0.5) -> None:
         self.interval = interval
         self._next_sample = 0.0
         self.rss: Optional[int] = None
         self.frame_ms = 0.0
+        self.interp_base = APP_INTERP_BASE_BYTES if APP_INTERP_BASE_BYTES is not None else (rss_bytes() or 0)
+
+    @property
+    def interp_bytes(self) -> int:
+        return self.interp_base
+
+    @property
+    def app_bytes(self) -> int:
+        return max(0, (self.rss or 0) - self.interp_base)
 
     def frame_start(self) -> float:
         return time.perf_counter()
@@ -70,4 +99,10 @@ class PerfMeter:
             self._next_sample = now + self.interval
 
     def label(self) -> str:
-        return f"{format_bytes(self.rss)}  {self.frame_ms:.1f} ms"
+        if self.rss is None:
+            return f"RAM --  {self.frame_ms:.1f} ms"
+        return (
+            f"RAM {self.rss / 1048576:.1f} MB "
+            f"(py3 {self.interp_bytes / 1048576:.1f} / app {self.app_bytes / 1048576:.1f}) "
+            f"{self.frame_ms:.1f} ms"
+        )

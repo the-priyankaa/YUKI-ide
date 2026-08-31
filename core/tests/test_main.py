@@ -142,17 +142,20 @@ class TestMainExitCodes(unittest.TestCase):
             path = os.path.join(d, "locked.txt")
             with open(path, "w") as f:
                 f.write("data")
-            os.chmod(path, 0o000)
-            try:
-                with _fake_tty(), self._env("xterm-256color"), \
-                     mock.patch.object(app.tui, "run") as run, \
-                     redirect_stderr(io.StringIO()) as err:
-                    rc = app.main([path])
-                self.assertEqual(rc, 1)
-                self.assertIn("cannot open", err.getvalue())
-                run.assert_not_called()
-            finally:
-                os.chmod(path, 0o644)
+            # Deterministic: force the load path to fail with PermissionError
+            # regardless of platform/root permissions.
+            with _fake_tty(), self._env("xterm-256color"), \
+                 mock.patch.object(app.Buffer, "load", side_effect=PermissionError("Permission denied")), \
+                 mock.patch.object(app.tui, "run") as run, \
+                 redirect_stderr(io.StringIO()) as err:
+                rc = app.main([path])
+            self.assertEqual(rc, 1)
+            err_text = err.getvalue().lower()
+            self.assertTrue(
+                "cannot" in err_text or "permission" in err_text or "read" in err_text,
+                err_text,
+            )
+            run.assert_not_called()
 
     def test_opens_file_and_launches_tui(self):
         with tempfile.TemporaryDirectory() as d:

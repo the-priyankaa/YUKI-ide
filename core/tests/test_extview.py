@@ -89,42 +89,24 @@ class ExtensionsViewTests(unittest.TestCase):
         self.assertGreaterEqual(view.directory_count(), 1)
 
     def test_draw_empty_state(self):
-        class Fake:
-            def __init__(self, w, h):
-                self.w, self.h = w, h
-                self.calls = 0
-
-            def getmaxyx(self):
-                return self.h, self.w
-
-            def addstr(self, *args):
-                self.calls += 1
+        from tests.fakecurses import FakeScr
 
         view = ExtensionsView(cwd=self.td)
         view.open()
-        fake = Fake(60, 24)
+        fake = FakeScr(24, 60)
         draw(fake, view, 24, 60)
-        self.assertGreater(fake.calls, 0)
+        self.assertGreater(len(fake.calls), 0)
 
     def test_draw_populated(self):
         for i in range(3):
             self._write(f"ext{i}.py")
-        class Fake:
-            def __init__(self, w, h):
-                self.w, self.h = w, h
-                self.calls = 0
-
-            def getmaxyx(self):
-                return self.h, self.w
-
-            def addstr(self, *args):
-                self.calls += 1
+        from tests.fakecurses import FakeScr
 
         view = ExtensionsView(cwd=self.td)
         view.open()
-        fake = Fake(60, 24)
+        fake = FakeScr(24, 60)
         draw(fake, view, 24, 60)
-        self.assertGreater(fake.calls, 0)
+        self.assertGreater(len(fake.calls), 0)
 
 
 if __name__ == "__main__":

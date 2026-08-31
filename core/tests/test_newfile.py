@@ -211,23 +211,14 @@ class NewFilePickerTests(unittest.TestCase):
         self.assertNotIn(os.sep, picker.filename)
 
     def test_draw_is_single_pass_into_existing_frame(self):
-        class Fake:
-            def __init__(self, w, h):
-                self.w, self.h = w, h
-                self.calls = 0
-
-            def getmaxyx(self):
-                return self.h, self.w
-
-            def addstr(self, *args):
-                self.calls += 1
+        from tests.fakecurses import FakeScr
 
         td = make_tree("src")
         picker = NewFilePicker()
         picker.open(td)
-        fake = Fake(60, 24)
+        fake = FakeScr(24, 60)
         draw(fake, picker, 24, 60)
-        self.assertGreater(fake.calls, 0)
+        self.assertGreater(len(fake.calls), 0)
 
 
 class NewFilePickerSelectHelpers(unittest.TestCase):

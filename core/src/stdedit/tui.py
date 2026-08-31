@@ -34,8 +34,8 @@ import time
 from typing import Optional, Tuple
 
 from .buffer import Buffer
-from .languages import schema
-from .perf import PerfMeter, format_bytes
+from .languages import hl_cache, schema
+from .perf import PerfMeter
 from .extensions import ExtensionAPI, load_extensions, load_requested_extensions
 from .explorer import FileExplorer
 from . import filemanager
@@ -58,7 +58,7 @@ from .import codeium
 from . import runner
 from . import newfile
 from . import extview
-from .render import safe_render as _safe_render
+from .render import safe_render as _safe_render, width_to_index
 
 # Explicit dashboard-owned UI states (UI alignment spec §1).  Each overlay
 # lives in exactly one state; none of them instantiate a fake document.
@@ -703,7 +703,7 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     stdscr,
                     dashboard_selected,
                     time.perf_counter() - dashboard_started,
-                    format_bytes(meter.rss),
+                    meter.label(),
                     message=dashboard_message,
                     refresh=False,
                 )
@@ -763,7 +763,7 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     stdscr,
                     dashboard_selected,
                     time.perf_counter() - dashboard_started,
-                    format_bytes(meter.rss),
+                    meter.label(),
                     message=dashboard_message,
                 )
                 key = _get_key(stdscr)
@@ -926,7 +926,7 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     stdscr,
                     dashboard_selected,
                     time.perf_counter() - dashboard_started,
-                    format_bytes(meter.rss),
+                    meter.label(),
                     message=dashboard_message,
                     refresh=False,
                 )
@@ -1947,8 +1947,20 @@ def _draw_status_prompt(stdscr, text: str) -> None:
         pass
 
 
+# Native find-all dispatch threshold: below this many raw document bytes the
+# pure-Python per-line scan beats the per-match FFI round-trips of the native
+# streaming find-all, so we only go native for genuinely large C-backed docs.
+_FIND_ALL_NATIVE_MIN_BYTES = 1024 * 1024
+
 def _find_all_matches(buf, query):
     """Return list of (line, start, end) for every occurrence of *query*."""
+    from .cstore import CoreLines
+    lines = buf.lines
+    # Large C-backed store: stream every hit via the native core without
+    # materializing the document, matching the Python oracle's (line,col)
+    # semantics exactly (case-insensitive, overlapping, no cross-line spans).
+    if isinstance(lines, CoreLines) and lines._total() >= _FIND_ALL_NATIVE_MIN_BYTES:
+        return lines.find_all(query)
     q = query.lower()
     results = []
     for y in range(len(buf.lines)):
@@ -3298,10 +3310,12 @@ def _highlight_find_match(stdscr, row, line_idx, width, scroll_x, x_offset) -> N
 
 def _draw_line(stdscr, row: int, line: str, scroll_x: int, width: int, language: str, x_offset=0) -> None:
     """Draw one line, colorizing tokens returned by the language tokenizer."""
-    spans = schema.tokenize(line, language)
+    spans = hl_cache.tokenize(line, language)
     if not spans:
         try:
-            stdscr.addstr(row, x_offset, _safe_render(line[scroll_x : scroll_x + width]))
+            # width-aware slice so we never split a wide glyph
+            end_idx = scroll_x + width_to_index(line[scroll_x:], width)
+            stdscr.addstr(row, x_offset, _safe_render(line[scroll_x:end_idx]))
         except (curses.error, ValueError, UnicodeEncodeError):
             pass
         return

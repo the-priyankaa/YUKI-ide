@@ -442,15 +442,44 @@ class TestBracketsAndLargeFiles(unittest.TestCase):
         b.insert_char("a")
         self.assertTrue(b.undo())
 
+def _core_available():
+    try:
+        from stdedit.binding import load_library
+        load_library()
+        return True
+    except Exception:
+        return False
+
+
 class TestCompactLargeFileStore(unittest.TestCase):
-    def test_large_file_uses_compact_store_and_edits(self):
-        from stdedit.storage.compact import CompactLines
+    @unittest.skipUnless(_core_available(), "native core (libyuki.so) not available")
+    def test_large_file_uses_core_store_and_edits(self):
+        from stdedit.cstore import CoreLines
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "large.txt")
             with open(path, "wb") as f:
                 f.write((b"alpha\n" * 200000))
-            b = Buffer(path, large_file_threshold=1024)
-            from stdedit.storage.mapped import MappedLines
+            with unittest.mock.patch.dict(os.environ, {"YUKI_CORE": "1"}):
+                b = Buffer(path, large_file_threshold=1024)
+            self.assertIsInstance(b.lines, CoreLines)
+            self.assertEqual(b.lines[0], "alpha")
+            b.move_to(5, 0)
+            b.insert_char("!")
+            self.assertIsInstance(b.lines, CoreLines)
+            self.assertEqual(b.lines[0], "alpha!")
+            b.move_to(0, 1)
+            b.backspace()
+            self.assertEqual(b.lines[0], "alpha!alpha")
+
+    def test_large_file_uses_compact_store_and_edits_fallback(self):
+        from stdedit.storage.compact import CompactLines
+        from stdedit.storage.mapped import MappedLines
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "large.txt")
+            with open(path, "wb") as f:
+                f.write((b"alpha\n" * 200000))
+            with unittest.mock.patch.dict(os.environ, {"YUKI_CORE": "0"}):
+                b = Buffer(path, large_file_threshold=1024)
             self.assertIsInstance(b.lines, MappedLines)
             self.assertEqual(b.lines[0], "alpha")
             b.move_to(5, 0)
@@ -466,7 +495,8 @@ class TestCompactLargeFileStore(unittest.TestCase):
             path = os.path.join(d, "large.txt")
             with open(path, "wb") as f:
                 f.write(b"a\nb\nc\n")
-            b = Buffer(path, large_file_threshold=1)
+            with unittest.mock.patch.dict(os.environ, {"YUKI_CORE": "0"}):
+                b = Buffer(path, large_file_threshold=1)
             b.lines[1] = "B"
             b.save()
             with open(path, "rb") as f:

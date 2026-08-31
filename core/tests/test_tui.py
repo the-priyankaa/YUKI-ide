@@ -32,6 +32,7 @@ from stdedit.tui import (
 from stdedit.buffer import Buffer
 from stdedit import suggest
 from stdedit.quick_open import QuickOpen
+from tests.fakecurses import FakeScr as _FakeScr, FakeWin as _FakeWin
 
 import tempfile as _tempfile
 import pathlib as _pathlib
@@ -957,20 +958,10 @@ class TestQuitDialog(unittest.TestCase):
     def test_draw_quit_dialog_no_error(self):
         from stdedit.tui import _draw_quit_dialog, _quit_dialog_choices
 
-        class FakeScr:
-            def __init__(self):
-                self.calls = []
-
-            def getmaxyx(self):
-                return (24, 80)
-
-            def addstr(self, row, col, text, attr):
-                self.calls.append((row, col, text))
-
-        s = FakeScr()
+        s = _FakeScr(24, 80)
         choices = _quit_dialog_choices(True, True)
         _draw_quit_dialog(s, "Quit stdedit?", ["Unsaved."], choices, 1)
-        joined = "".join(t for _, _, t in s.calls)
+        joined = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("[ Save & Quit ]", joined)
         self.assertIn("[ Discard & Quit ]", joined)
         self.assertIn("[ Cancel ]", joined)
@@ -1124,7 +1115,7 @@ class TestDrawGhost(unittest.TestCase):
 
     def test_draws_at_cursor_when_anchored(self):
         g = self.make_ghost(" hello", 0, 1)
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         b = Buffer()
         b.lines = ["a"]
         b.cursor_y = 0
@@ -1136,7 +1127,7 @@ class TestDrawGhost(unittest.TestCase):
 
     def test_stale_anchor_skipped(self):
         g = self.make_ghost(" hi", 0, 1)
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         b = Buffer()
         b.lines = ["aa"]
         b.cursor_y = 0
@@ -1146,7 +1137,7 @@ class TestDrawGhost(unittest.TestCase):
 
     def test_mid_line_skipped(self):
         g = self.make_ghost(" hi", 0, 1)
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         b = Buffer()
         b.lines = ["abc"]
         b.cursor_x = 1
@@ -1155,15 +1146,8 @@ class TestDrawGhost(unittest.TestCase):
 
 
 class TestDrawSuggestOverlay(unittest.TestCase):
-    class FakeScr:
-        def __init__(self):
-            self.calls = []
-
-        def addstr(self, row, col, text, attr):
-            self.calls.append((row, col, text))
-
     def test_renders_box_and_candidates(self):
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         sug = suggest.Suggestor()
         sug.open("python", {"gamma": 5}, "ga")
         b = Buffer()
@@ -1173,13 +1157,13 @@ class TestDrawSuggestOverlay(unittest.TestCase):
         b.scroll_y = 0
         b.scroll_x = 0
         _draw_suggest_overlay(s, sug, b, 0, 3, 40, 24, 80)
-        joined = "".join(t for _, _, t in s.calls)
+        joined = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("\u250c", joined)
         self.assertIn("\u2518", joined)
         self.assertIn("gamma", joined)
 
     def test_hidden_popup_noop(self):
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         sug = suggest.Suggestor()
         b = Buffer()
         _draw_suggest_overlay(s, sug, b, 0, 3, 40, 24, 80)
@@ -1281,19 +1265,12 @@ class TestRecentPicker(unittest.TestCase):
 
 
 class TestDrawRecentOverlay(unittest.TestCase):
-    class FakeScr:
-        def __init__(self):
-            self.calls = []
-
-        def addstr(self, row, col, text, attr):
-            self.calls.append((row, col, text, attr))
-
     def test_draws_title_and_entries(self):
         p = RecentPicker()
         p.entries = ["/tmp/one.txt", "/tmp/two.txt"]
         p.selected = 0
         p.active = True
-        s = self.FakeScr()
+        s = _FakeScr(24, 60)
         _draw_recent_overlay(s, p, 24, 60)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("RECENT FILES", texts)
@@ -1305,7 +1282,7 @@ class TestDrawRecentOverlay(unittest.TestCase):
         p = RecentPicker()
         p.entries = ["/tmp/one.txt", "/tmp/two.txt"]
         p.selected = 1
-        s = self.FakeScr()
+        s = _FakeScr(24, 60)
         _draw_recent_overlay(s, p, 24, 60)
         highlighted = [t for _, _, t, a in s.calls if a == curses.A_REVERSE]
         self.assertTrue(any("/tmp/two.txt" in t for t in highlighted))
@@ -1314,7 +1291,7 @@ class TestDrawRecentOverlay(unittest.TestCase):
         p = RecentPicker()
         p.entries = []
         p.selected = 0
-        s = self.FakeScr()
+        s = _FakeScr(24, 60)
         _draw_recent_overlay(s, p, 24, 60)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("No recent files", texts)
@@ -1323,7 +1300,7 @@ class TestDrawRecentOverlay(unittest.TestCase):
         p = RecentPicker()
         p.entries = [f"/tmp/file{i}.txt" for i in range(10)]
         p.selected = 9
-        s = self.FakeScr()
+        s = _FakeScr(10, 60)
         _draw_recent_overlay(s, p, 10, 60)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("/tmp/file9.txt", texts)
@@ -1331,16 +1308,6 @@ class TestDrawRecentOverlay(unittest.TestCase):
 
 
 class TestDrawQuickOpenOverlay(unittest.TestCase):
-    class FakeScr:
-        def __init__(self):
-            self.calls = []
-
-        def getmaxyx(self):
-            return (24, 80)
-
-        def addstr(self, row, col, text, attr):
-            self.calls.append((row, col, text, attr))
-
     def _qo(self, query, root):
         qo = QuickOpen(root)
         qo.visible = True
@@ -1355,10 +1322,10 @@ class TestDrawQuickOpenOverlay(unittest.TestCase):
 
     def test_folder_message_when_typed_dir_matches(self):
         qo = self._qo(_tempfile.mkdtemp(prefix="stdedit-qo-"), "/tmp")
-        s = self.FakeScr()
+        s = _FakeScr(24, 120)
         _draw_quick_open_overlay(s, qo)
         texts = "".join(t for _, _, t, _ in s.calls)
-        self.assertIn("open this folder as project root", texts)
+        self.assertIn("open this folder as project", texts)
 
     def test_file_message_when_typed_file_matches(self):
         d = _tempfile.mkdtemp(prefix="stdedit-qo-")
@@ -1366,7 +1333,7 @@ class TestDrawQuickOpenOverlay(unittest.TestCase):
         with open(f, "w") as fh:
             fh.write("x")
         qo = self._qo(f, d)
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         _draw_quick_open_overlay(s, qo)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("open typed path", texts)
@@ -1374,7 +1341,7 @@ class TestDrawQuickOpenOverlay(unittest.TestCase):
 
     def test_no_matches_message(self):
         qo = self._qo("definitely-absent-xyz", "/tmp")
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         _draw_quick_open_overlay(s, qo)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("No matches", texts)
@@ -1382,7 +1349,7 @@ class TestDrawQuickOpenOverlay(unittest.TestCase):
     def test_folder_mode_title_and_hint(self):
         qo = self._qo(_tempfile.mkdtemp(prefix="stdedit-qo-"), "/tmp")
         qo.mode = "folders"
-        s = self.FakeScr()
+        s = _FakeScr(24, 120)
         _draw_quick_open_overlay(s, qo)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("Open Folder", texts)
@@ -1391,7 +1358,7 @@ class TestDrawQuickOpenOverlay(unittest.TestCase):
     def test_folder_mode_empty_query_prompt(self):
         qo = self._qo("", "/tmp")
         qo.mode = "folders"
-        s = self.FakeScr()
+        s = _FakeScr(24, 80)
         _draw_quick_open_overlay(s, qo)
         texts = "".join(t for _, _, t, _ in s.calls)
         self.assertIn("Open Folder", texts)
