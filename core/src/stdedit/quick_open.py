@@ -295,6 +295,9 @@ class QuickOpen:
     Both the file index build and the per-keystroke result scoring run on
     background worker threads, so typing never blocks the TUI.  The index is
     capped (:attr:`MAX_FILES`) so memory and worst-case recompute stay bounded.
+
+    When the optional Rust core is available, fuzzy search uses it (same
+    ranking semantics, ASCII-fast path). Python remains fallback.
     """
 
     BATCH_SIZE = 256
@@ -337,6 +340,11 @@ class QuickOpen:
         self._files_version = 0
         self._last_version = 0
         self._lock = threading.RLock()
+        # Optional Rust search index (batch-built from cached lower/tiers/depths).
+        self._rust_index = None
+        self._rust_index_version = -1
+        self._rust_core = None
+        self._rust_core_loaded = False
 
     def _flush_scan_batch(self, batch: list[tuple[str, str, int, int]],
                           generation: int,
@@ -351,7 +359,42 @@ class QuickOpen:
             self.tiers.extend(t for _, _, t, _ in batch)
             self.depths.extend(d for _, _, _, d in batch)
             self._files_version += 1
+            # Rust index snapshot is versioned; rebuild lazily on query.
             self._query_wake.set()
+
+    def _get_rust_core(self):
+        if not self._rust_core_loaded:
+            self._rust_core_loaded = True
+            try:
+                from .rustcore import get_rust_core
+                self._rust_core = get_rust_core()
+            except Exception:
+                self._rust_core = None
+        return self._rust_core
+
+    def _get_rust_index(self, files: tuple[str, ...], lowers: tuple[str, ...],
+                        tiers: tuple[int, ...], depths: tuple[float, ...], version: int, loading: bool):
+        core = self._get_rust_core()
+        if core is None or not core.has_quick_open():
+            return None
+        # Avoid rebuilding O(n) index per scan batch; use Rust once index is stable.
+        if loading:
+            return None
+        if self._rust_index is not None and self._rust_index_version == version:
+            return self._rust_index
+        try:
+            idx = core.build_quick_open_index(list(lowers), list(tiers), list(depths))
+        except Exception:
+            idx = None
+        old = self._rust_index
+        self._rust_index = idx
+        self._rust_index_version = version if idx is not None else -1
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        return self._rust_index
 
     def _scan_worker(self, stop_event: threading.Event, generation: int) -> None:
         try:
@@ -419,8 +462,26 @@ class QuickOpen:
                 depths = tuple(self.depths)
                 version = self._files_version
             if query:
-                results = _fuzzy_search_lowered(
-                    query, files, lowers, tiers=tiers, depths=depths)
+                with self._lock:
+                    loading = self.loading
+                rust_idx = self._get_rust_index(files, lowers, tiers, depths, version, loading)
+                if rust_idx is not None:
+                    try:
+                        ql = query.lower()
+                        if all(ord(ch) < 128 for ch in ql):
+                            hits = rust_idx.query(ql.encode('utf-8'), 20)
+                            # tie-break by path for identical scores (matches Python sort)
+                            results = [(score, files[i]) for i, score in hits if 0 <= i < len(files)]
+                            results.sort(key=lambda x: (-x[0], x[1]))
+                        else:
+                            results = _fuzzy_search_lowered(
+                                query, files, lowers, tiers=tiers, depths=depths)
+                    except Exception:
+                        results = _fuzzy_search_lowered(
+                            query, files, lowers, tiers=tiers, depths=depths)
+                else:
+                    results = _fuzzy_search_lowered(
+                        query, files, lowers, tiers=tiers, depths=depths)
             else:
                 results = []
             with self._lock:
@@ -497,6 +558,14 @@ class QuickOpen:
             self.depths = []
             self._files_version = 0
             self._last_version = 0
+            old_idx = self._rust_index
+            self._rust_index = None
+            self._rust_index_version = -1
+        if old_idx is not None:
+            try:
+                old_idx.close()
+            except Exception:
+                pass
         if trim:
             # Return the dropped index's cached pages to the OS so the RAM
             # meter / task manager reflects the search box being closed.

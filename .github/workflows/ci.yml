@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Show tool versions
+        run: |
+          python3 --version
+          cc --version | head -1
+          cargo --version
+          rustc --version
+
+      - name: Build C core
+        working-directory: core
+        run: make build-c
+
+      - name: Build Rust core
+        working-directory: core
+        run: make build-rust
+
+      - name: C tests
+        working-directory: core
+        run: make test-c
+
+      - name: Rust tests
+        working-directory: core
+        run: make test-rust
+
+      - name: Python tests
+        working-directory: core
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+      - name: Quick Open benchmark (Python vs Rust when available)
+        working-directory: core
+        run: |
+          PYTHONPATH=src python3 scripts/bench_quick_open.py --files 10000 --repeat 5 --json | tee quick-open-bench.json
+
+      - name: Upload benchmark artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-open-bench-${{ matrix.os }}
+          path: core/quick-open-bench.json
