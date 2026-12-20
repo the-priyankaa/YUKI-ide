@@ -215,7 +215,7 @@ def main(argv=None) -> int:
 
     # Brand line before curses takes over. It flashes away on the first
     # repaint but stays in the terminal scrollback.
-    print("YUKI v0.1.0 — zero-dependency terminal editor", flush=True)
+    print("YUKI v0.1.1 — zero-dependency terminal editor", flush=True)
 
     tui.run(
         buf,

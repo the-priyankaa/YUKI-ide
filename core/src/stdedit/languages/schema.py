@@ -412,9 +412,29 @@ LANGUAGES: Dict[str, dict] = {
 # Precompiled per-language matchers, built lazily from LANGUAGES so
 # editing the table above is enough — no separate place to keep in sync.
 _COMPILED: Dict[str, "re.Pattern"] = {}
+_EXTRA_LOADED = False
+_SPECIAL_FILENAMES: Dict[str, str] = {}
+
+
+def _load_extra_languages() -> None:
+    """Load optional specs on first lookup, never at import time."""
+    global _EXTRA_LOADED
+    if _EXTRA_LOADED:
+        return
+    _EXTRA_LOADED = True
+    try:
+        from .extra import EXTRA_LANGUAGES
+    except ImportError:
+        return
+    for name, spec in EXTRA_LANGUAGES.items():
+        if name not in LANGUAGES:
+            LANGUAGES[name] = spec
+        for filename in spec.get("filenames", []):
+            _SPECIAL_FILENAMES[filename.lower()] = name
 
 
 def _compiled_pattern(language: str):
+    _load_extra_languages()
     if language not in _COMPILED:
         rules = LANGUAGES.get(language, {}).get("rules", [])
         if not rules:
@@ -426,8 +446,16 @@ def _compiled_pattern(language: str):
 
 
 def detect_language(filename: str) -> str:
+    _load_extra_languages()
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    detected = _SPECIAL_FILENAMES.get(base.lower())
+    if detected:
+        return detected
     for name, spec in LANGUAGES.items():
         if any(filename.endswith(ext) for ext in spec.get("extensions", [])):
+            return name
+    for name, spec in LANGUAGES.items():
+        if any(base.lower().endswith(ext.lower()) for ext in spec.get("extensions", [])):
             return name
     return "plaintext"
 
@@ -451,6 +479,44 @@ LANGUAGE_LABELS: Dict[str, str] = {
     "shell": "Shell",
     "sql": "SQL",
     "xml": "XML",
+    "kotlin": "Kotlin",
+    "dart": "Dart",
+    "php": "PHP",
+    "ruby": "Ruby",
+    "swift": "Swift",
+    "csharp": "C#",
+    "fsharp": "F#",
+    "scala": "Scala",
+    "lua": "Lua",
+    "perl": "Perl",
+    "r": "R",
+    "julia": "Julia",
+    "zig": "Zig",
+    "nim": "Nim",
+    "haskell": "Haskell",
+    "elixir": "Elixir",
+    "erlang": "Erlang",
+    "ocaml": "OCaml",
+    "groovy": "Groovy",
+    "solidity": "Solidity",
+    "assembly": "Assembly",
+    "powershell": "PowerShell",
+    "fish": "Fish",
+    "batch": "Batch",
+    "vue": "Vue",
+    "svelte": "Svelte",
+    "astro": "Astro",
+    "graphql": "GraphQL",
+    "toml": "TOML",
+    "ini": "INI",
+    "csv": "CSV",
+    "jsonc": "JSONC",
+    "json5": "JSON5",
+    "dockerfile": "Dockerfile",
+    "makefile": "Makefile",
+    "cmake": "CMake",
+    "terraform": "Terraform",
+    "latex": "LaTeX",
 }
 
 
@@ -461,6 +527,7 @@ def language_label(language: str) -> str:
 
 def language_keywords(language: str) -> List[str]:
     """Return the suggestion keywords for *language* (possibly empty)."""
+    _load_extra_languages()
     return list(LANGUAGES.get(language, {}).get("keywords", []))
 
 
@@ -482,4 +549,5 @@ def get_indent_spec(language: str) -> dict:
     ``increase`` and ``decrease`` keys are optional raw regex strings
     that the Buffer will compile.
     """
+    _load_extra_languages()
     return LANGUAGES.get(language, {}).get("indent", {"size": 4})
