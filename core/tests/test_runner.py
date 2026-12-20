@@ -1,9 +1,13 @@
 import os
 import re
+import tempfile
 import unittest
 
 from stdedit import runner
 from stdedit import icons
+
+
+_TMP_RUN = re.escape(os.path.join(tempfile.gettempdir(), "stdedit-run-"))
 
 
 def make_which(available):
@@ -55,7 +59,7 @@ class RunCommandForTests(unittest.TestCase):
     def test_c_uses_gcc_and_temp_output(self):
         cmd = self.cmd_for("prog.c", {"gcc"})
         self.assertIn("gcc", cmd)
-        self.assertRegex(cmd, r"-o /tmp/stdedit-run-\d+")
+        self.assertRegex(cmd, rf"-o {_TMP_RUN}\d+")
 
     def test_cpp_variants_use_gplusplus(self):
         for ext in ("cpp", "cc", "cxx", "C"):
@@ -223,7 +227,7 @@ class RunFileTests(unittest.TestCase):
             _popen=fake_popen, env={})
         argv, _, _ = CAPTURE[0]
         command = argv[-1]
-        outs = set(re.findall(r"/tmp/stdedit-run-\d+", command))
+        outs = set(re.findall(rf"{_TMP_RUN}\d+", command))
         self.assertEqual(1, len(outs), outs)
         out = outs.pop()
         self.assertIn(f"-o {out}", command)
@@ -663,7 +667,7 @@ class DecorationTests(unittest.TestCase):
         self.assertIn("-o /tmp/stdedit-run-4242 && /tmp/stdedit-run-4242", s)
         self.assertIn("gcc /tmp/long/dir/name/prog.c -o /tmp/stdedit-run-4242 "
                       "&& /tmp/stdedit-run-4242; } 2>&1", s)
-        self.assertRegex(s, r"trap 'rm -f /tmp/stdedit-run-\d+ 2>/dev/null' EXIT")
+        self.assertRegex(s, rf"trap 'rm -f {_TMP_RUN}\d+ 2>/dev/null' EXIT")
 
 
 if __name__ == "__main__":
