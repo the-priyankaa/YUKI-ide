@@ -370,7 +370,7 @@ class TestFontFamily(unittest.TestCase):
 
     def test_font_switch(self):
         k1 = settings._font_keys[1]
-        k2 = settings._font_keys[2]
+        k2 = settings._font_keys[0]
         settings.toggle_radio(k1)
         self.assertTrue(settings.get(k1))
         settings.toggle_radio(k2)
