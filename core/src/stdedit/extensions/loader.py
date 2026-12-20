@@ -52,7 +52,7 @@ def discover(cwd: Optional[str] = None) -> List[Path]:
             key = str(path.resolve())
             if key not in seen:
                 seen.add(key)
-                files.append(path)
+                files.append(path.absolute())
     return files
 
 

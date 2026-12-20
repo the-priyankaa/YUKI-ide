@@ -34,7 +34,7 @@ class ExtensionsView:
     def open(self) -> None:
         """(Re)discover extensions without importing any of them."""
         self.entries = [
-            (path.stem, str(path.resolve()))
+            (path.stem, str(path.absolute()))
             for path in discover(self.cwd)
         ]
         self.selected = 0
