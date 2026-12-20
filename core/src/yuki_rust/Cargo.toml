@@ -1,0 +1,15 @@
+[package]
+name = "yuki_rust"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "yuki_rust"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
