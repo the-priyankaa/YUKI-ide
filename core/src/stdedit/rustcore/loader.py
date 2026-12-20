@@ -38,6 +38,36 @@ def _candidate_paths() -> list[str]:
     ]
 
 
+class QoHit(ctypes.Structure):
+    _fields_ = [("index", ctypes.c_uint32), ("score", ctypes.c_double)]
+
+
+@dataclass
+class RustQuickOpenIndex:
+    core: "RustCore"
+    handle: int
+    n: int
+
+    def query(self, query_lower: bytes, limit: int) -> list[tuple[int, float]]:
+        if self.handle == 0 or limit <= 0:
+            return []
+        buf = (QoHit * limit)()
+        qbuf = (ctypes.c_ubyte * len(query_lower)).from_buffer_copy(query_lower)
+        n = int(self.core.lib.yuki_qo_index_query(self.handle, qbuf, len(query_lower), limit, buf))
+        return [(int(buf[i].index), float(buf[i].score)) for i in range(max(0, min(n, limit)))]
+
+    def close(self) -> None:
+        if self.handle:
+            self.core.lib.yuki_qo_index_free(self.handle)
+            self.handle = 0
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 @dataclass
 class RustCore:
     lib: ctypes.CDLL
@@ -50,15 +80,30 @@ class RustCore:
     def smoke_add(self, a: int, b: int) -> int:
         return int(self.lib.yuki_rust_smoke_add(a, b))
 
-    def echo(self, data: bytes) -> bytes:
-        buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
-        ptr = self.lib.yuki_rust_echo(buf, len(data))
-        if not ptr:
-            raise MemoryError("yuki_rust_echo returned NULL")
+    def has_quick_open(self) -> bool:
+        return hasattr(self.lib, "yuki_qo_index_build")
+
+    def build_quick_open_index(self, lowers: list[str], tiers: list[int], depths: list[float]) -> Optional[RustQuickOpenIndex]:
+        if not self.has_quick_open():
+            return None
+        n = len(lowers)
+        if n != len(tiers) or n != len(depths):
+            return None
+        # ASCII-only fast path preserves Python semantics exactly for ASCII.
         try:
-            return ctypes.string_at(ptr)
-        finally:
-            self.lib.yuki_rust_str_free(ptr)
+            blob = ("\0".join(lowers) + ("\0" if n else "")).encode("utf-8")
+        except Exception:
+            return None
+        # bail on non-ascii lowercasing edge cases; Python fallback keeps correctness
+        if any(ord(ch) > 127 for s in lowers for ch in s):
+            return None
+        tbuf = (ctypes.c_ubyte * n)(*[(1 if int(t) else 0) for t in tiers])
+        dbuf = (ctypes.c_float * n)(*[float(d) for d in depths])
+        lbuf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
+        h = self.lib.yuki_qo_index_build(lbuf, len(blob), n, tbuf, dbuf)
+        if not h:
+            return None
+        return RustQuickOpenIndex(core=self, handle=int(h), n=n)
 
 
 def _configure(lib: ctypes.CDLL) -> None:
@@ -66,10 +111,16 @@ def _configure(lib: ctypes.CDLL) -> None:
     lib.yuki_rust_abi_version.restype = ctypes.c_int
     lib.yuki_rust_smoke_add.argtypes = [ctypes.c_int, ctypes.c_int]
     lib.yuki_rust_smoke_add.restype = ctypes.c_int
-    lib.yuki_rust_echo.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t]
-    lib.yuki_rust_echo.restype = ctypes.c_void_p
-    lib.yuki_rust_str_free.argtypes = [ctypes.c_void_p]
-    lib.yuki_rust_str_free.restype = None
+    # quick open (ABI v2+) optional
+    if hasattr(lib, "yuki_qo_index_build"):
+        lib.yuki_qo_index_build.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t, ctypes.c_uint32,
+                                            ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_float)]
+        lib.yuki_qo_index_build.restype = ctypes.c_void_p
+        lib.yuki_qo_index_free.argtypes = [ctypes.c_void_p]
+        lib.yuki_qo_index_free.restype = None
+        lib.yuki_qo_index_query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t,
+                                            ctypes.c_uint32, ctypes.c_void_p]
+        lib.yuki_qo_index_query.restype = ctypes.c_uint32
 
 
 def get_rust_core() -> Optional[RustCore]:
