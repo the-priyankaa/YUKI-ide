@@ -104,7 +104,7 @@ pub extern "C" fn yuki_qo_index_free(ptr: *mut QuickOpenIndex) {
 }
 
 fn score_one(q: &[u8], path: &[u8], basename_start: usize, tier: u8, depth: f32) -> Option<f64> {
-    if q.is_empty() { return Some(0.0); }
+    if q.is_empty() { return None; }
     let mut matches: Vec<usize> = Vec::with_capacity(q.len());
     let mut qi: usize = 0;
     let mut i: usize = 0;
@@ -158,7 +158,7 @@ pub extern "C" fn yuki_qo_index_query(
     limit: u32,
     out_hits: *mut QoHit,
 ) -> u32 {
-    if ptr.is_null() || query.is_null() || out_hits.is_null() || limit == 0 {
+    if ptr.is_null() || query.is_null() || query_len == 0 || out_hits.is_null() || limit == 0 {
         return 0;
     }
     let idx = unsafe { &*ptr };
@@ -210,6 +210,18 @@ mod tests {
         let n = yuki_qo_index_query(h, b"main".as_ptr(), 4, 10, out.as_mut_ptr());
         assert_eq!(n, 1);
         assert_eq!(out[0].index, 0);
+        yuki_qo_index_free(h);
+    }
+    #[test]
+    fn query_empty_returns_zero() {
+        let lowers = b"src/main.py\0src/util.py\0";
+        let tiers = [0u8, 0];
+        let depths = [1.0f32, 1.0];
+        let h = yuki_qo_index_build(lowers.as_ptr(), lowers.len(), 2, tiers.as_ptr(), depths.as_ptr());
+        assert!(!h.is_null());
+        let mut out = [QoHit{index:0, score:0.0}; 10];
+        let n = yuki_qo_index_query(h, b"".as_ptr(), 0, 10, out.as_mut_ptr());
+        assert_eq!(n, 0);
         yuki_qo_index_free(h);
     }
 }

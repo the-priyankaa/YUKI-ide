@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
+from unittest import mock
 
 from stdedit import install
 from stdedit.install import (
@@ -308,6 +309,14 @@ def fake_which_state(present):
 
 
 class TestDeps(unittest.TestCase):
+    def setUp(self):
+        # Linux helper hints are deterministic; macOS paths are covered by
+        # test_darwin_specs_use_builtin_open_without_xdg_utils.
+        patcher = mock.patch("stdedit.install.platform.system",
+                             return_value="Linux")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def run_deps(self, argv, present=(), fail_install=False):
         which, state = fake_which_state(present)
 
