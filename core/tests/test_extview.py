@@ -46,7 +46,8 @@ class ExtensionsViewTests(unittest.TestCase):
         self.assertEqual(len(view.entries), len(st))
         self.assertEqual(sorted(n for n, _ in view.entries),
                          ["alpha", "beta"])
-        self.assertIn(str(path), {p for _, p in view.entries})
+        self.assertIn(os.path.realpath(path),
+                      {os.path.realpath(p) for _, p in view.entries})
 
     def test_open_never_imports_extension_modules(self):
         # A syntactically broken module must still be listed, because the
@@ -55,7 +56,8 @@ class ExtensionsViewTests(unittest.TestCase):
         view = ExtensionsView(cwd=self.td)
         view.open()
         self.assertIn("broken", [n for n, _ in view.entries])
-        self.assertIn(str(path), {p for _, p in view.entries})
+        self.assertIn(os.path.realpath(path),
+                      {os.path.realpath(p) for _, p in view.entries})
 
     def test_open_preserves_discovered_symlink_path(self):
         real_dir = os.path.join(self.td, "real")
