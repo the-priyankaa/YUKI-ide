@@ -57,6 +57,21 @@ class ExtensionsViewTests(unittest.TestCase):
         self.assertIn("broken", [n for n, _ in view.entries])
         self.assertIn(str(path), {p for _, p in view.entries})
 
+    def test_open_preserves_discovered_symlink_path(self):
+        real_dir = os.path.join(self.td, "real")
+        alias_dir = os.path.join(self.td, "alias")
+        ext_dir = os.path.join(real_dir, ".stdedit", "extensions")
+        os.makedirs(ext_dir)
+        os.symlink(real_dir, alias_dir)
+
+        path = os.path.join(alias_dir, ".stdedit", "extensions", "alpha.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("from stdedit import *\nname='x'\n")
+
+        view = ExtensionsView(cwd=alias_dir)
+        view.open()
+        self.assertIn(path, {p for _, p in view.entries})
+
     def test_empty_state_message_verbatim(self):
         view = ExtensionsView(cwd=self.td)
         view.open()
