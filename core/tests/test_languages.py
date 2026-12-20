@@ -282,3 +282,158 @@ class TestLanguageLabels(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExtraLanguages(unittest.TestCase):
+    NEW_LANGUAGES = {
+        "kotlin": "Main.kt",
+        "dart": "main.dart",
+        "php": "index.php",
+        "ruby": "app.rb",
+        "swift": "main.swift",
+        "csharp": "Program.cs",
+        "fsharp": "Program.fs",
+        "scala": "Main.scala",
+        "lua": "main.lua",
+        "perl": "script.pl",
+        "r": "analysis.R",
+        "julia": "main.jl",
+        "zig": "main.zig",
+        "nim": "main.nim",
+        "haskell": "Main.hs",
+        "elixir": "app.ex",
+        "erlang": "app.erl",
+        "ocaml": "main.ml",
+        "groovy": "build.gradle",
+        "solidity": "Token.sol",
+        "assembly": "boot.s",
+        "powershell": "setup.ps1",
+        "fish": "config.fish",
+        "batch": "run.bat",
+        "vue": "App.vue",
+        "svelte": "App.svelte",
+        "astro": "index.astro",
+        "graphql": "schema.graphql",
+        "toml": "Cargo.toml",
+        "ini": "settings.ini",
+        "csv": "data.csv",
+        "jsonc": "tsconfig.json",
+        "json5": "config.json5",
+        "dockerfile": "Dockerfile",
+        "makefile": "Makefile",
+        "cmake": "CMakeLists.txt",
+        "terraform": "main.tf",
+        "latex": "paper.tex",
+    }
+
+    SPECIAL_FILENAMES = {
+        "Containerfile": "dockerfile",
+        "GNUmakefile": "makefile",
+        "Gemfile": "ruby",
+        "Rakefile": "ruby",
+        "Vagrantfile": "ruby",
+        "Jenkinsfile": "groovy",
+        "Cargo.lock": "toml",
+        ".editorconfig": "ini",
+        "jsconfig.json": "jsonc",
+    }
+
+    COMMENT_CASES = {
+        "kotlin": "// note",
+        "dart": "// note",
+        "php": "# note",
+        "ruby": "# note",
+        "swift": "// note",
+        "csharp": "// note",
+        "fsharp": "// note",
+        "scala": "// note",
+        "lua": "-- note",
+        "perl": "# note",
+        "r": "# note",
+        "julia": "# note",
+        "zig": "// note",
+        "nim": "# note",
+        "haskell": "-- note",
+        "elixir": "# note",
+        "erlang": "% note",
+        "ocaml": "(* note *)",
+        "groovy": "// note",
+        "solidity": "// note",
+        "assembly": "; note",
+        "powershell": "# note",
+        "fish": "# note",
+        "batch": "rem note",
+        "vue": "<!-- note -->",
+        "svelte": "<!-- note -->",
+        "astro": "<!-- note -->",
+        "graphql": "# note",
+        "toml": "# note",
+        "ini": "; note",
+        "jsonc": "// note",
+        "json5": "// note",
+        "dockerfile": "# note",
+        "makefile": "# note",
+        "cmake": "# note",
+        "terraform": "# note",
+        "latex": "% note",
+    }
+
+    STRING_LANGUAGES = (
+        "kotlin", "dart", "php", "swift", "csharp", "scala", "julia", "zig",
+        "groovy", "solidity", "jsonc", "json5", "dockerfile", "cmake",
+        "terraform",
+    )
+
+    def test_detects_new_languages_by_extension(self):
+        for language, filename in self.NEW_LANGUAGES.items():
+            with self.subTest(language=language):
+                self.assertEqual(detect_language(filename), language)
+
+    def test_detects_special_filenames(self):
+        for filename, language in self.SPECIAL_FILENAMES.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(detect_language(filename), language)
+
+    def test_new_languages_have_labels_indent_and_keywords(self):
+        from stdedit.languages.schema import get_indent_spec
+
+        for language in self.NEW_LANGUAGES:
+            with self.subTest(language=language):
+                self.assertNotEqual(language_label(language), "Text")
+                self.assertGreater(get_indent_spec(language)["size"], 0)
+                words = language_keywords(language)
+                if language == "csv":
+                    self.assertEqual(words, [])
+                    continue
+                self.assertTrue(words)
+                sample = "\\documentclass" if language == "latex" else words[0]
+                kinds = [span[2] for span in tokenize(sample, language)]
+                self.assertIn("keyword", kinds, (language, sample))
+
+    def test_comment_highlighting(self):
+        for language, line in self.COMMENT_CASES.items():
+            with self.subTest(language=language):
+                kinds = [span[2] for span in tokenize(line, language)]
+                self.assertIn("comment", kinds, (language, line))
+
+    def test_string_highlighting(self):
+        for language in self.STRING_LANGUAGES:
+            with self.subTest(language=language):
+                kinds = [span[2] for span in tokenize('x = "hi"', language)]
+                self.assertIn("string", kinds)
+
+
+class TestVersion(unittest.TestCase):
+    def test_cli_version_matches_constant(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from stdedit.main import main
+        from stdedit.version import VERSION
+
+        self.assertEqual(VERSION, "0.1.1")
+        output = StringIO()
+        with redirect_stdout(output):
+            result = main(["--version"])
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue().strip(), f"yuki {VERSION}")
