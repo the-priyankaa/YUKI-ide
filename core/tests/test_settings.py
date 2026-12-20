@@ -369,8 +369,10 @@ class TestFontFamily(unittest.TestCase):
         self.assertFalse(settings.get(settings._font_keys[0]))
 
     def test_font_switch(self):
+        if len(settings._font_keys) < 2:
+            self.skipTest("need at least 2 detected fonts")
         k1 = settings._font_keys[1]
-        k2 = settings._font_keys[2]
+        k2 = settings._font_keys[0]
         settings.toggle_radio(k1)
         self.assertTrue(settings.get(k1))
         settings.toggle_radio(k2)
