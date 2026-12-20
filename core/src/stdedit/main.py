@@ -23,14 +23,16 @@ _APP_INTERP_BASE_BYTES = capture_interp_base()
 from .buffer import Buffer
 from . import tui
 from .extensions import discover, extension_dirs
+from .version import VERSION
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="stdedit",
-        description="A zero-dependency terminal text editor (stdlib only).",
+        prog="yuki",
+        description="YUKI — zero-dependency terminal text editor (stdlib only).",
     )
-    parser.add_argument("file", nargs="?", default=None, help="File to open")
+    parser.add_argument("--version", action="store_true", help="Print version and exit")
+    parser.add_argument("file", nargs="?", default=None, help="File to open, or command: update|uninstall")
     parser.add_argument(
         "--project",
         default=None,
@@ -117,8 +119,45 @@ def resolve_open_targets(file_arg, project_arg):
     return buffer_file, project_dir, None
 
 
+def _standalone_bin() -> str:
+    return os.path.expanduser("~/.local/bin/yuki")
+
+
+def _cmd_uninstall() -> int:
+    p = _standalone_bin()
+    if os.path.exists(p):
+        os.remove(p)
+        print(f"removed {p}")
+    else:
+        print(f"not found: {p}")
+    return 0
+
+
+def _cmd_update() -> int:
+    # Standalone-binary updater. Source/dev installs should use git pull + make install.
+    exe = os.path.realpath(sys.argv[0]) if sys.argv else ""
+    target = _standalone_bin()
+    if not (os.path.exists(target) and os.path.samefile(exe, target) if os.path.exists(exe) and os.path.exists(target) else False):
+        print("update: standalone ~/.local/bin/yuki binary not detected.")
+        print("For source installs: git pull && cd core && make install")
+        return 1
+    # Network update is intentionally delegated to install.sh logic in release packaging.
+    # This stub keeps CLI contract; release binaries replace it with packaged updater.
+    print("update: run install.sh (release updater) or reinstall latest release binary.")
+    print("  curl -fsSL https://raw.githubusercontent.com/the-priyankaa/YUKI-ide/main/install.sh | bash")
+    return 0
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "version", False):
+        print(f"yuki {VERSION}")
+        return 0
+    cmd = args.file
+    if cmd == "uninstall":
+        return _cmd_uninstall()
+    if cmd == "update":
+        return _cmd_update()
 
     buffer_file, project_dir, error = resolve_open_targets(args.file, args.project)
     if error:

@@ -21,6 +21,16 @@ Currently supported on **macOS** and **Linux**. Windows support will be added in
 curl -fsSL https://raw.githubusercontent.com/the-priyankaa/YUKI-ide/main/install.sh | bash
 ```
 
+Launch:
+
+```bash
+yuki
+```
+
+`install.sh` installs a release binary when available (OS/arch detected, SHA256 checked), else falls back to source install (`git`+`make`). Installs to `~/.local/bin/yuki` (no sudo).
+
+Standalone commands: `yuki --version`, `yuki update`, `yuki uninstall`. Source/dev update: `git pull && cd core && make install`.
+
 
 ## Features
 
@@ -434,6 +444,26 @@ def setup(api):
 | `reverse_line.py` | Ctrl-R | Reverses the current line |
 | `vim_command.py` | Ctrl-B | Toggles Vim-mode status indicator |
 
+## Native acceleration (optional)
+
+- Python: UI/config/extensions/integrations.
+- C (`core/src/yuki_core/`): existing buffer/piece tree/mmap/undo (kept).
+- Rust (`core/src/yuki_rust/`, stdlib-only, no crates): CPU hot paths behind C ABI + Python ctypes.
+
+Current Rust-accelerated path: Quick Open fuzzy search/ranking (batch index + query), ASCII fast-path; Python fallback preserved (`YUKI_RUST=0` or missing lib).
+
+Build/test/bench:
+
+```bash
+cd core
+make build-c
+make build-rust   # needs cargo; skips/fails clearly if missing
+make test-c
+make test-rust
+make test         # Python tests (builds C core)
+make bench-rust   # Quick Open Python vs Rust benchmark when lib present
+```
+
 ## Development
 
 ### Makefile commands
@@ -441,9 +471,15 @@ def setup(api):
 | Command | Description |
 |---------|-------------|
 | `make run FILE=file.py` | Run the editor |
-| `make test` | Run all tests (628 tests) |
+| `make build-c` | Build C core (`libyuki.so`) |
+| `make build-rust` | Build Rust cdylib (`libyuki_rust.*`) |
+| `make test` | Run Python tests (builds C core) |
+| `make test-c` | Run C core tests |
+| `make test-rust` | Run Rust tests |
+| `make bench` | C-core vs Python buffer benchmark |
+| `make bench-rust` | Quick Open Python vs Rust benchmark |
 | `make proof` | Verify zero dependencies |
-| `make clean` | Remove `__pycache__` and artifacts |
+| `make clean` | Remove build/cache artifacts |
 
 ### Architecture
 

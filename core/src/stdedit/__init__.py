@@ -1,1 +1,3 @@
-"""stdedit — a zero-dependency terminal text editor. stdlib only."""
+from .version import VERSION
+__all__ = ["VERSION"]
+__version__ = VERSION

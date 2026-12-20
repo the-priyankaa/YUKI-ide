@@ -17,6 +17,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import sys
 from typing import List, Optional, Tuple
 
 # ------------------------------------------------------------------ #
@@ -27,12 +28,24 @@ _LIB = None
 
 def _find_libyuki() -> str:
     here = os.path.dirname(os.path.abspath(__file__))
+    meipass = getattr(sys, "_MEIPASS", None)
+    exe_dir = os.path.dirname(os.path.realpath(sys.argv[0])) if sys.argv else ""
     # libyuki.so is built into src/yuki_core/ (a sibling of this package).
     candidates = [
         os.path.join(here, "..", "yuki_core", "libyuki.so"),
         os.path.join(here, "yuki_core", "libyuki.so"),
         os.path.join(here, "libyuki.so"),
     ]
+    if meipass:
+        candidates.extend([
+            os.path.join(meipass, "libyuki.so"),
+            os.path.join(meipass, "yuki_core", "libyuki.so"),
+        ])
+    if exe_dir:
+        candidates.extend([
+            os.path.join(exe_dir, "libyuki.so"),
+            os.path.join(exe_dir, "yuki_core", "libyuki.so"),
+        ])
     for p in candidates:
         p = os.path.realpath(p)
         if os.path.exists(p):

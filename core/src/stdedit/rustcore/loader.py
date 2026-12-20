@@ -30,12 +30,19 @@ def _lib_name() -> str:
 def _candidate_paths() -> list[str]:
     here = os.path.dirname(os.path.abspath(__file__))
     name = _lib_name()
-    return [
+    meipass = getattr(sys, "_MEIPASS", None)
+    exe_dir = os.path.dirname(os.path.realpath(sys.argv[0])) if sys.argv else ""
+    paths = [
         os.path.join(here, name),
         os.path.join(os.path.dirname(here), "yuki_core", name),
         os.path.join(os.path.dirname(os.path.dirname(here)), "yuki_core", name),
         os.path.join(os.path.dirname(os.path.dirname(here)), "yuki_rust", "target", "release", name),
     ]
+    if meipass:
+        paths.extend([os.path.join(meipass, name), os.path.join(meipass, "yuki_core", name)])
+    if exe_dir:
+        paths.extend([os.path.join(exe_dir, name), os.path.join(exe_dir, "yuki_core", name)])
+    return paths
 
 
 class QoHit(ctypes.Structure):
