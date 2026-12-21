@@ -2,6 +2,10 @@
 
 # YUKI
 
+<p align="center">
+  <img src="./imgs/yuki-banner.gif" alt="YUKI IDE" width="100%">
+</p>
+
 Zero-dependency terminal text editor. Python stdlib only.
 
 ![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)
