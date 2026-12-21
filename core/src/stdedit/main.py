@@ -21,6 +21,7 @@ from .perf import capture_interp_base
 _APP_INTERP_BASE_BYTES = capture_interp_base()
 
 from .buffer import Buffer
+from . import appops
 from . import tui
 from .extensions import discover, extension_dirs
 from .version import VERSION
@@ -120,32 +121,19 @@ def resolve_open_targets(file_arg, project_arg):
 
 
 def _standalone_bin() -> str:
-    return os.path.expanduser("~/.local/bin/yuki")
+    return appops.standalone_bin()
 
 
 def _cmd_uninstall() -> int:
-    p = _standalone_bin()
-    if os.path.exists(p):
-        os.remove(p)
-        print(f"removed {p}")
-    else:
-        print(f"not found: {p}")
-    return 0
+    ok, msg = appops.uninstall()
+    print(msg)
+    return 0 if ok else 1
 
 
 def _cmd_update() -> int:
-    # Standalone-binary updater. Source/dev installs should use git pull + make install.
-    exe = os.path.realpath(sys.argv[0]) if sys.argv else ""
-    target = _standalone_bin()
-    if not (os.path.exists(target) and os.path.samefile(exe, target) if os.path.exists(exe) and os.path.exists(target) else False):
-        print("update: standalone ~/.local/bin/yuki binary not detected.")
-        print("For source installs: git pull && cd core && make install")
-        return 1
-    # Network update is intentionally delegated to install.sh logic in release packaging.
-    # This stub keeps CLI contract; release binaries replace it with packaged updater.
-    print("update: run install.sh (release updater) or reinstall latest release binary.")
-    print("  curl -fsSL https://raw.githubusercontent.com/the-priyankaa/YUKI-ide/main/install.sh | bash")
-    return 0
+    ok, msg = appops.update()
+    print(msg)
+    return 0 if ok else 1
 
 
 def main(argv=None) -> int:
@@ -215,7 +203,7 @@ def main(argv=None) -> int:
 
     # Brand line before curses takes over. It flashes away on the first
     # repaint but stays in the terminal scrollback.
-    print("YUKI v0.1.2 — zero-dependency terminal editor", flush=True)
+    print("YUKI v0.1.3 — zero-dependency terminal editor", flush=True)
 
     tui.run(
         buf,

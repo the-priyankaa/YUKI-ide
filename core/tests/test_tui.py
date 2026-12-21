@@ -19,6 +19,7 @@ from stdedit.tui import (
     _draw_suggest_overlay,
     _fetch_ghost_text,
     _draw_settings_overlay,
+    _settings_action,
     _draw_quick_open_overlay,
     _forget_image_pixels,
     RecentPicker,
@@ -726,7 +727,7 @@ class TestSettingsDropdown(unittest.TestCase):
         headers = [i for i, (k, _) in enumerate(settings.LABELS)
                    if k is None and settings.LABELS[i][1]]
         self.assertEqual(_settings_nav_indices({}), headers)
-        self.assertEqual(len(headers), 4)  # AUTO-SAVE, THEME, FONT FAMILY, SUGGESTIONS
+        self.assertEqual(len(headers), 5)  # + APPLICATION
 
     def test_expanded_section_shows_items(self):
         from stdedit.tui import _settings_nav_indices
@@ -753,7 +754,7 @@ class TestSettingsDropdown(unittest.TestCase):
         from stdedit.tui import _settings_display_rows
         rows = _settings_display_rows({})
         kinds = [r[0] for r in rows]
-        self.assertEqual(kinds, ["header", "header", "header", "header"])
+        self.assertEqual(kinds, ["header"] * 5)
         for r in rows:
             self.assertEqual(r[0], "header")
 
@@ -761,7 +762,7 @@ class TestSettingsDropdown(unittest.TestCase):
         from stdedit.tui import _settings_display_rows
         rows = _settings_display_rows({"THEME": True})
         kinds = [r[0] for r in rows]
-        self.assertEqual(kinds.count("header"), 4)
+        self.assertEqual(kinds.count("header"), 5)
         self.assertEqual(kinds.count("item"), len(self.settings._theme_keys))
         self.assertEqual(kinds.count("separator"), 1)
 
@@ -788,7 +789,8 @@ class TestSettingsAccordion(unittest.TestCase):
         exp = {"AUTO-SAVE": True, "THEME": True, "FONT FAMILY": True}
         _settings_close_others(exp, "THEME")
         self.assertEqual(exp, {"AUTO-SAVE": False, "THEME": True,
-                                 "FONT FAMILY": False, "SUGGESTIONS": False})
+                                 "FONT FAMILY": False, "SUGGESTIONS": False,
+                                 "APPLICATION": False})
 
     def test_close_others_none_clears_all(self):
         from stdedit.tui import _settings_close_others
@@ -875,6 +877,26 @@ class TestSettingsAccordion(unittest.TestCase):
             self.assertIn("( ) AI inline (Codeium)", joined)
         finally:
             settings._settings = saved
+
+
+class TestSettingsActions(unittest.TestCase):
+    def test_uninstall_refuses_unsaved_buffer(self):
+        from stdedit import appops
+        buf = Buffer()
+        buf.modified = True
+        with mock.patch.object(appops, "uninstall") as uninstall:
+            msg = _settings_action("action_uninstall", _FakeScr(), buf)
+        uninstall.assert_not_called()
+        self.assertIn("Save your file", msg)
+
+    def test_uninstall_cancelled_on_no(self):
+        from stdedit import appops, tui
+        buf = Buffer()
+        with mock.patch.object(tui, "_yes_no_prompt", return_value=False), \
+             mock.patch.object(appops, "uninstall") as uninstall:
+            msg = _settings_action("action_uninstall", _FakeScr(), buf)
+        uninstall.assert_not_called()
+        self.assertEqual(msg, "Uninstall cancelled")
 
 
 class TestQuitDialog(unittest.TestCase):

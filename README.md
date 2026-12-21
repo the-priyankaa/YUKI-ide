@@ -7,7 +7,7 @@ Zero-dependency terminal text editor. Python stdlib only.
 ![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)
 ![Zero Deps](https://img.shields.io/badge/deps-zero-brightgreen)
 ![Tests](https://img.shields.io/badge/tests-788-passing)
-![Version](https://img.shields.io/badge/version-0.1.2-orange)
+![Version](https://img.shields.io/badge/version-0.1.3-orange)
 
 ## Platform Support
 
@@ -345,11 +345,13 @@ Up / Down           navigate settings (section headers too)
 Space / Enter       toggle a setting, or expand/collapse a section
 ▸ / ▾               collapsed / expanded section header
 click header        expand / collapse a section
-click setting       select it (Space to toggle)
+click setting       select it (Space to toggle or run)
 q / Esc / Ctrl-P    close settings panel
 Ctrl+1              return to the YUKI dashboard
 ```
 `auto-save`, `theme`, and `font family` are collapsible dropdown sections (all collapsed when opened) — `Space`/`Enter` or a click on a section header expands or collapses it. Only one section stays open: opening or navigating to another closes the current one. Within a section, `Space` on any option activates it and turns the others off.
+
+The `APPLICATION` section has two action rows (` > ` marker, no checkbox): `Check for Updates` queries the latest GitHub release and shows the install command without changing files; `Uninstall YUKI` asks for confirmation, then removes only the launchers this project owns plus a standalone `~/.local/bin/yuki` binary. Your files and `~/.config/stdedit/` settings are never deleted. Uninstall refuses to run while a file has unsaved edits. The same two commands exist on the CLI: `yuki update` and `yuki uninstall`.
 
 ### Mouse
 
