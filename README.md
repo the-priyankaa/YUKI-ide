@@ -88,6 +88,14 @@ candidate, `Esc` dismisses. The scroll wheel moves the selection while
   `~/.config/stdedit/codeium_key`; suggestions silently skip when the key
   is missing or the API is unreachable.
 
+**Language Server Protocol (LSP)** — optional, zero-dependency client. Install a
+server (rust-analyzer, pyright/pylsp, typescript-language-server, clangd, jdtls,
+gopls) and YUKI starts it on demand, stops it after 5 minutes idle, and shows
+completions, diagnostics, hover, definitions, references, rename, signature
+help, formatting and quick fixes. No server means no change: local suggestions
+keep working. Disable with `STDEDIT_LSP=0`; add servers in
+`core/src/stdedit/lsp.py`.
+
 **Run Current File** (`F5` / `Ctrl-Enter`)
 - Launches the file in an external terminal (kitty, gnome-terminal, …) with
   the right runtime per extension (Python, Node/tsx, gcc/g++, rustc, go, …)
@@ -163,6 +171,21 @@ Ctrl-O              quick open — fuzzy file search
 Ctrl-Q              quit (opens a confirmation dialog:
                     Enter/Space confirm the focused button,
                     s/d/q save / discard / cancel shortcuts)
+```
+
+### Language Server (when a server is installed)
+
+```
+auto                server starts on open, stops after idle timeout
+Ctrl-K              hover information
+Ctrl-]              go to definition
+Ctrl-T              list references (Up / Down, Enter)
+F2                  rename symbol
+Ctrl-L              format document
+Ctrl-N              quick fix (pick from available actions)
+Ctrl-U              signature help
+status bar          diagnostic counts + current-line message
+STDEDIT_LSP=0       disable LSP entirely
 ```
 
 ### Image Viewer
