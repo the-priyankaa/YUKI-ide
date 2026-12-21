@@ -63,6 +63,13 @@ LABELS.append((None, "SUGGESTIONS"))
 LABELS.append(("suggestions_off", "Suggestions: off"))
 LABELS.append(("suggestions_on", "Auto-suggest"))
 LABELS.append(("codeium_on", "AI inline (Codeium)"))
+LABELS.append((None, ""))
+LABELS.append((None, "APPLICATION"))
+LABELS.append(("action_update", "Check for Updates"))
+LABELS.append(("action_uninstall", "Uninstall YUKI"))
+
+# Non-toggle rows: activation runs an action instead of persisting a boolean.
+ACTIONS = {"action_update", "action_uninstall"}
 
 # Build RADIO_GROUPS
 RADIO_GROUPS: dict[str, list[str]] = {
@@ -161,6 +168,11 @@ def toggle_radio(key: str) -> bool:
 def is_radio_key(key: str) -> bool:
     """Return True if *key* belongs to a radio group."""
     return key in _KEY_TO_GROUP
+
+
+def is_action_key(key: str) -> bool:
+    """Return True if *key* launches an action instead of storing a boolean."""
+    return key in ACTIONS
 
 
 def any_auto_save() -> bool:

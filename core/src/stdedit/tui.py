@@ -55,6 +55,7 @@ from . import imageviewer
 from . import pickdir
 from . import suggest
 from . import lsp
+from . import appops
 from . import terminal
 from . import coderunner
 from .import codeium
@@ -224,6 +225,22 @@ def _settings_display_rows(expanded: dict[str, bool]) -> list[tuple]:
         else:
             last_was_item = False
     return rows
+
+
+def _settings_action(key: str, stdscr, buf=None) -> str:
+    """Run a Settings → Application action; return a status message."""
+    read_key = lambda: _get_key(stdscr)
+    render = lambda text: _draw_status_prompt(stdscr, text)
+    if key == "action_uninstall":
+        if buf is not None and buf.modified:
+            return "Save your file before uninstalling"
+        if not _yes_no_prompt(read_key, render, "Uninstall YUKI? (y/N)"):
+            return "Uninstall cancelled"
+        _ok, msg = appops.uninstall()
+        return msg
+    render("Checking for updates...")
+    _ok, msg = appops.update()
+    return msg
 
 
 def _settings_display_layout(expanded: dict[str, bool], selected_idx: int,
@@ -1658,6 +1675,8 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     else:
                         _settings_close_others(expanded_sections, label)
                         expanded_sections[label] = True
+                elif settings.is_action_key(k):
+                    status = _settings_action(k, stdscr, buf)
                 else:
                     settings.toggle_radio(k)
                     if _setting_key_group(k) == "theme":
@@ -3264,7 +3283,9 @@ def _draw_settings_overlay(stdscr, selected_idx: int, panel_width: int,
             attr = 0
         elif row[0] == "item":
             _, key, label, on, nav_i = row
-            if settings.is_radio_key(key):
+            if settings.is_action_key(key):
+                marker = " > "
+            elif settings.is_radio_key(key):
                 marker = "(x)" if on else "( )"
             else:
                 marker = "[x]" if on else "[ ]"

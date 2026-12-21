@@ -172,7 +172,8 @@ class TestLabels(unittest.TestCase):
         settings._settings = dict(settings._DEFAULTS)
 
     def test_labels_match_defaults(self):
-        keys = {k for k, _ in settings.LABELS if k is not None}
+        keys = {k for k, _ in settings.LABELS
+                if k is not None and not settings.is_action_key(k)}
         self.assertEqual(keys, set(settings._DEFAULTS.keys()))
 
 
