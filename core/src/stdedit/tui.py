@@ -54,11 +54,16 @@ from . import themes
 from . import imageviewer
 from . import pickdir
 from . import suggest
+from . import lsp
+from . import terminal
+from . import coderunner
 from .import codeium
 from . import runner
 from . import newfile
 from . import extview
 from .render import safe_render as _safe_render, width_to_index
+
+_TERM_COLORS_OK = False  # set by _init_colors when ANSI pair slots exist
 
 # Explicit dashboard-owned UI states (UI alignment spec §1).  Each overlay
 # lives in exactly one state; none of them instantiate a fake document.
@@ -376,8 +381,21 @@ def _init_colors() -> None:
         return
     curses.start_color()
     curses.use_default_colors()
+    global _TERM_COLORS_OK
     active = settings.get_active_theme_name() or "default"
     themes.apply_theme(active)
+    _TERM_COLORS_OK = False
+    if curses.has_colors():
+        for i, color in enumerate((curses.COLOR_BLACK, curses.COLOR_RED,
+                                   curses.COLOR_GREEN, curses.COLOR_YELLOW,
+                                   curses.COLOR_BLUE, curses.COLOR_MAGENTA,
+                                   curses.COLOR_CYAN, curses.COLOR_WHITE)):
+            try:
+                curses.init_pair(terminal.TERM_PAIR_BASE + i, color, -1)
+            except curses.error:
+                break  # terminal has too few color pairs
+        else:
+            _TERM_COLORS_OK = True
 
 
 def _enable_bracketed_paste() -> None:
@@ -618,6 +636,166 @@ def _curses_main(stdscr, buf: Buffer, extension_names=None, extension_files=None
         _disable_bracketed_paste()
 
 
+def _lsp_wait(future, timeout=lsp.REQUEST_TIMEOUT):
+    """Wait for an LSP reply. Network/server failure is a silent no-op."""
+    if future is None:
+        return None
+    try:
+        return future.result(timeout=timeout)
+    except Exception:
+        return None
+
+
+def _apply_lsp_edits(buf, edits, label="lsp"):
+    """Apply a batch of LSP text edits to *buf* as one undo checkpoint."""
+    if not edits:
+        return False
+    lines = lsp.apply_edits("\n".join(buf.lines), edits).split("\n")
+    buf._checkpoint_if_needed(label)
+    buf.lines = lines
+    buf.cursor_y = min(buf.cursor_y, max(0, len(lines) - 1))
+    buf.cursor_x = min(buf.cursor_x, len(buf.current_line))
+    buf.modified = True
+    return True
+
+
+def _lsp_pick(stdscr, title: str, items: list[str]) -> Optional[int]:
+    """Small arrow-key picker for LSP locations/code actions. None = cancel."""
+    if not items:
+        return None
+    idx = 0
+    height, width = stdscr.getmaxyx()
+    while True:
+        stdscr.erase()
+        _draw_centered_message(stdscr, title, height, width, y=1)
+        for i, item in enumerate(items[: height - 4]):
+            y = 3 + i
+            try:
+                stdscr.addstr(y, 2, _safe_render(("> " if i == idx else "  ") + item[: width - 4]),
+                              curses.A_REVERSE if i == idx else 0)
+            except (curses.error, ValueError, UnicodeEncodeError):
+                pass
+        stdscr.refresh()
+        key = _get_key(stdscr)
+        if key in ("\x1b", "q"):
+            return None
+        if key in (curses.KEY_UP, "k"):
+            idx = (idx - 1) % min(len(items), height - 4)
+        elif key in (curses.KEY_DOWN, "j"):
+            idx = (idx + 1) % min(len(items), height - 4)
+        elif key in ("\n", "\r"):
+            return idx
+
+
+def _lsp_message(stdscr, title: str, text: str) -> None:
+    """Show LSP hover/signature text and wait for one dismiss key."""
+    height, width = stdscr.getmaxyx()
+    lines = [title] + [ln for ln in text.splitlines() if ln.strip()]
+    lines = lines[: max(1, height - 3)]
+    top = max(0, (height - len(lines)) // 2)
+    while True:
+        stdscr.erase()
+        for i, line in enumerate(lines):
+            _draw_centered_message(stdscr, line, height, width, y=top + i)
+        _draw_centered_message(stdscr, "Press any key to close", height, width,
+                               y=max(0, height - 2))
+        stdscr.refresh()
+        if _get_key(stdscr) is not None:
+            return
+
+
+def _term_attr(style) -> int:
+    """Map an ANSI run style to curses attributes."""
+    fg, _bg, bold = style
+    attr = 0
+    if fg is not None and _TERM_COLORS_OK:
+        idx = fg - 30 if 30 <= fg <= 37 else fg - 90
+        if 0 <= idx < 8:
+            attr |= curses.color_pair(terminal.TERM_PAIR_BASE + idx)
+    if bold:
+        attr |= curses.A_BOLD
+    return attr
+
+
+def _draw_terminal_panel(stdscr, ui, top: int, height: int, width: int) -> None:
+    """Draw the terminal panel in rows [top, top+height)."""
+    if width < 8 or height < 3:
+        return
+    panes = [(0, width)]
+    if ui.split and len(ui.tabs) > 1:
+        mid = width // 2
+        panes = [(0, mid), (mid, width)]
+    for pane_idx, (x0, x1) in enumerate(panes):
+        w = max(1, x1 - x0)
+        idx = ui.active
+        if len(ui.tabs) > 1 and ui.split and pane_idx == 1:
+            idx = (ui.active + 1) % len(ui.tabs)
+        tab = ui.tabs[idx] if idx < len(ui.tabs) else None
+        focused = not ui.split or pane_idx == ui.focus_pane
+        title = f" TERMINAL {idx + 1}/{len(ui.tabs)}: {tab.title if tab else 'none'} "
+        try:
+            stdscr.addstr(top, x0, _safe_render(title)[:w - 1],
+                          curses.A_REVERSE if focused else curses.A_DIM)
+        except (curses.error, ValueError, UnicodeEncodeError):
+            pass
+        rows = max(0, height - 1)
+        if tab is None:
+            continue
+        with tab.session.lock:
+            lines = tab.session.screen.snapshot(rows + ui.scroll)
+        lines = lines[-rows:] if lines else []
+        for r, line in enumerate(lines):
+            y = top + 1 + r
+            if y >= top + height:
+                break
+            col = x0
+            for text, style in line:
+                if col >= x1 - 1:
+                    break
+                seg = _safe_render(text)[:max(0, x1 - 1 - col)]
+                if seg:
+                    try:
+                        stdscr.addstr(y, col, seg, _term_attr(style))
+                    except (curses.error, ValueError, UnicodeEncodeError):
+                        pass
+                    col += len(seg)
+        if focused:
+            try:
+                stdscr.addstr(top + height - 1, x0, "> ", curses.A_BOLD)
+            except (curses.error, ValueError):
+                pass
+
+
+def _is_shift_f5(stdscr, key) -> bool:
+    """Best-effort Shift+F5 detection across terminal escape variants.
+
+    The main loop has already consumed ESC; read the rest without blocking
+    and push unmatched bytes back so Esc-to-hide still works.
+    """
+    if key == getattr(curses, "KEY_F17", -1):
+        return True
+    if key != "\x1b":
+        return False
+    stdscr.nodelay(True)
+    try:
+        consumed = []
+        for _ in range(12):
+            ch = stdscr.getch()
+            if ch == -1:
+                break
+            consumed.append(chr(ch))
+            if 0x40 <= ch <= 0x7E and ch != ord("["):
+                break
+        seq = "".join(consumed)
+        if seq in ("[1;2S", "[15;2~"):
+            return True
+        for c in reversed(consumed):
+            curses.ungetch(ord(c))
+        return False
+    finally:
+        stdscr.nodelay(False)
+
+
 def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool, meter: PerfMeter, extensions: ExtensionAPI, editor: EditorContext, explorer: FileExplorer, icons_on: bool = False, root_dir: str = ".", git_panel: GitPanel | None = None, diff_viewer: DiffViewer | None = None, project_dir: str | None = None, tree_on_start: bool = False) -> None:
     show_help = False
     show_settings = False
@@ -668,6 +846,62 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
     ghost_anchor = (-1, -1)
     ghost_busy = False
     last_buffer_change_at = time.monotonic()
+
+    # Language server (optional): lazy, async, silent when unavailable.
+    lsp_diags: dict[str, list] = {}
+    lsp_mgr = lsp.Manager(root_dir, diagnostics_cb=lambda uri, ds: lsp_diags.__setitem__(uri, ds))
+    lsp_open_path = buf.filename if buf.filename and buf.image_format is None else None
+    if lsp_open_path:
+        lsp_mgr.open(lsp_open_path, language, "\n".join(buf.lines))
+    lsp_completion = None
+    lsp_completion_prefix = ""
+    lsp_sig = ""
+
+    # Integrated terminal / runner: created only when first used.
+    term = None
+    term_runner = None
+
+    def _term_get():
+        nonlocal term, term_runner
+        if term is None:
+            workdir = root_dir if root_dir and root_dir != "." else os.getcwd()
+            term = terminal.TerminalUI(workdir)
+            term_runner = coderunner.Runner(term)
+        return term
+
+    def _integrated_run(mode="run"):
+        nonlocal status
+        if not buf.filename:
+            return "Nothing to run — open or save a file first"
+        if buf.modified:
+            try:
+                buf.save()
+            except OSError as exc:
+                return f"Could not save before running: {exc}"
+        ui = _term_get()
+        language = schema.detect_language(buf.filename)
+        if mode == "restart":
+            _, msg = term_runner.restart(buf.filename, language)
+        else:
+            _, msg = term_runner.run(buf.filename, language, mode)
+        ui.show()
+        return msg
+
+    def _lsp_jump(item):
+        uri, line, char = item
+        path = lsp.uri_path(uri) or lsp_open_path
+        if not path:
+            return "No location"
+        msg = ""
+        if os.path.abspath(path) != os.path.abspath(lsp_open_path or ""):
+            _, msg = open_file_path(
+                stdscr, buf, explorer, path,
+                lambda t: _draw_status_prompt(stdscr, t))
+        target = max(0, min(line, len(buf.lines) - 1))
+        col = lsp.py_column(buf.lines[target], char)
+        buf.move_to(col, target)
+        buf.scroll_y = max(0, target - max(1, text_height // 2))
+        return msg
 
     # Git gutter for inline diff markers
     gutter: GitGutter | None = None
@@ -875,7 +1109,10 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
             _forget_image_pixels(image_state)
             image_state["path"] = buf.image_path
         height, width = stdscr.getmaxyx()
-        text_height = height - 1  # reserve last row for status line
+        # Reserve the last row for status and, when open, the terminal panel.
+        term_ui = term if (term is not None and term.visible) else None
+        term_h = (min(term.height, max(4, height - 6)) if term_ui else 0)
+        text_height = max(1, height - 1 - term_h)
 
         # Calculate explorer width — proportional to terminal width
         # Settings panel replaces explorer when open (same slot, same style).
@@ -1033,6 +1270,20 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                         _git_branch = None
                         _git_counts = {"modified": 0, "added": 0, "deleted": 0, "untracked": 0}
 
+                diags = lsp_diags.get(lsp_open_path or "", [])
+                errors, warnings = lsp.diagnostic_counts(diags)
+                lsp_status = f"LSP {errors}E {warnings}W" if (errors or warnings) else ""
+                for diag in diags:
+                    rng = diag.get("range") or {}
+                    if rng.get("start", {}).get("line") == buf.cursor_y:
+                        lsp_status += ("  " if lsp_status else "") + str(
+                            diag.get("message", "")).splitlines()[0][:50]
+                        break
+                if lsp_sig:
+                    lsp_status += ("  " if lsp_status else "") + lsp_sig.splitlines()[0][:40]
+                if term_ui:
+                    lsp_status += ("  " if lsp_status else "") + "TERM"
+
                 status_line = format_status_bar(
                     filename=buf.filename,
                     modified=buf.modified,
@@ -1046,11 +1297,15 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     meter_label=meter.label(),
                     extension_status=extensions.status(),
                     transient_status=status,
+                    lsp_status=lsp_status,
                     icon=icons.icon_for_language(schema.language_label(language), icons_on),
                     width=width,
                     git_branch=_git_branch,
                     git_counts=_git_counts,
                 )
+                if term_ui:
+                    _draw_terminal_panel(stdscr, term_ui, text_height, term_h, width)
+
                 try:
                     stdscr.addstr(height - 1, 0, _safe_render(status_line), curses.A_REVERSE)
                 except (curses.error, ValueError, UnicodeEncodeError):
@@ -1094,6 +1349,17 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
         meter.frame_end(frame_started)
         status = ""
 
+        current_path = buf.filename if buf.filename and buf.image_format is None else None
+        if current_path != lsp_open_path:
+            lsp_mgr.close_file(lsp_open_path)
+            lsp_open_path = current_path
+            lsp_completion = None
+            lsp_completion_prefix = ""
+            lsp_diags.clear()
+            if current_path:
+                lsp_mgr.open(current_path, schema.detect_language(current_path),
+                             "\n".join(buf.lines))
+
         # Check auto-save timers every frame (including idle polls), so the
         # idle/periodic modes fire even when the user isn't typing. Must run
         # before `_prev_modified` is captured so the next edit correctly
@@ -1120,6 +1386,15 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
             stdscr.timeout(_AUTO_SAVE_POLL_MS)
         key = _get_key(stdscr)
         if key is None:
+            if lsp_completion is not None and lsp_completion.done():
+                labels = lsp.completion_labels(_lsp_wait(lsp_completion, 0))
+                lsp_completion = None
+                if sug.visible and labels and sug.query:
+                    q = sug.query.lower()
+                    extra = [x for x in labels if x.lower().startswith(q)
+                             and x not in sug.candidates]
+                    sug.candidates = (sug.candidates + extra)[:sug.max_items]
+                    sug.selected = 0
             # Inline-suggestion debounce: fetch when idle for >= 0.35s.
             if (_editor_idle and not ghost_busy
                     and time.monotonic() - last_buffer_change_at >= 0.35
@@ -1262,11 +1537,87 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                 show_help = False
             continue
 
-        # Run the current file in an external terminal (F5 / Ctrl+Enter).
-        # Handled here, before the ESC dispatch, because Ctrl+Enter arrives
-        # as an ESC-prefixed CSI sequence that tree/popup handling would
-        # otherwise misread.
-        if key == curses.KEY_F5 or (key == "\x1b" and _is_ctrl_enter_csi(stdscr)):
+        # Integrated terminal. Ctrl+` / Ctrl+^ opens it lazily; while visible,
+        # every key goes to the focused shell. No workspace command runs
+        # implicitly — shells and run commands are user-invoked only.
+        if key in ("\x1e", "\x1f"):
+            _term_get().toggle()
+            status = "Terminal on" if term.visible else "Terminal hidden"
+            continue
+        if term is not None and term.visible:
+            if key == curses.KEY_F5:
+                status = _integrated_run()
+                continue
+            if key == curses.KEY_F6:
+                status = _integrated_run("compile")
+                continue
+            if key == curses.KEY_F7:
+                status = _integrated_run("restart")
+                continue
+            if _is_shift_f5(stdscr, key):
+                status = "Run stopped" if term_runner.stop() else "No active run"
+                term.visible = False
+                continue
+            if key == "\x06":  # Ctrl-F: jump to a run error
+                errs = term_runner.errors() if term_runner else []
+                if not errs:
+                    status = "No errors to jump to"
+                else:
+                    labels = [f"{e['path']}:{e['line']} {e['message'][:60]}" for e in errs]
+                    choice = _lsp_pick(stdscr, "Run errors (Esc to cancel)", labels)
+                    if choice is not None:
+                        err = errs[choice]
+                        _, msg = open_file_path(
+                            stdscr, buf, explorer, err["path"],
+                            lambda t: _draw_status_prompt(stdscr, t))
+                        language = schema.detect_language(buf.filename or "")
+                        buf.configure_for_language(language)
+                        buf.move_to(max(0, err["col"] - 1), max(0, err["line"] - 1))
+                        status = msg or f"Jumped to {err['path']}:{err['line']}"
+                continue
+            if key == curses.KEY_F10:
+                term.resize(2)
+                continue
+            if key == curses.KEY_F11:
+                term.resize(-2)
+                continue
+            if key == curses.KEY_F9:
+                sess = term.focus_session()
+                copied = clipboard.sys_copy(sess.output()) if sess else False
+                status = ("Terminal output copied" if copied
+                          else "Clipboard unavailable")
+                continue
+            if key == "\x1b":
+                stdscr.nodelay(True)
+                peek = stdscr.getch()
+                stdscr.nodelay(False)
+                if peek != -1 and chr(peek) == "[":
+                    # Bracketed paste: forward the payload verbatim to the
+                    # shell so multi-line indentation is never re-interpreted.
+                    pasted = _read_bracketed_paste(stdscr)
+                    sess = term.focus_session()
+                    if pasted and sess is not None:
+                        sess.write(pasted)
+                        term.scroll = 0
+                    continue
+                term.visible = False
+                status = "Terminal hidden"
+                continue
+            term.handle_key(key, max(4, term_h - 1), max(1, width - 2))
+            continue
+
+        # F5 runs in the integrated terminal. Ctrl+Enter keeps the legacy
+        # external-terminal runner for users who rely on it.
+        if key == curses.KEY_F5:
+            status = _integrated_run()
+            continue
+        if key == curses.KEY_F6:
+            status = _integrated_run("compile")
+            continue
+        if key == curses.KEY_F7:
+            status = _integrated_run("restart")
+            continue
+        if key == "\x1b" and _is_ctrl_enter_csi(stdscr):
             status = _run_current_file(buf)
             continue
 
@@ -1738,6 +2089,77 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                 status = ""
                 continue
 
+        if key == "\x0b" and lsp_open_path:  # Ctrl-K - hover
+            pos = lsp.utf16_offset(buf.current_line, buf.cursor_x)
+            text = lsp.hover_text(_lsp_wait(
+                lsp_mgr.hover(lsp_open_path, buf.cursor_y, pos)))
+            if text:
+                _lsp_message(stdscr, "Hover", text)
+            else:
+                status = "No hover information (language server unavailable?)"
+            continue
+        if key == "\x1d" and lsp_open_path:  # Ctrl-] - go to definition
+            pos = lsp.utf16_offset(buf.current_line, buf.cursor_x)
+            items = lsp.location_items(_lsp_wait(
+                lsp_mgr.definition(lsp_open_path, buf.cursor_y, pos)))
+            if not items:
+                status = "No definition found"
+            else:
+                status = _lsp_jump(items[0]) or f"Definition {lsp.location_label(items[0], root_dir)}"
+            continue
+        if key == "\x14" and lsp_open_path:  # Ctrl-T - references
+            pos = lsp.utf16_offset(buf.current_line, buf.cursor_x)
+            items = lsp.location_items(_lsp_wait(
+                lsp_mgr.references(lsp_open_path, buf.cursor_y, pos)))
+            if not items:
+                status = "No references found"
+            else:
+                choice = _lsp_pick(stdscr, "References (Esc to cancel)",
+                                   [lsp.location_label(i, root_dir) for i in items])
+                if choice is not None:
+                    status = _lsp_jump(items[choice]) or "Jumped to reference"
+            continue
+        if key == curses.KEY_F2 and lsp_open_path:  # F2 - rename symbol
+            render = lambda t: _draw_status_prompt(stdscr, t)  # noqa: E731
+            new_name = _prompt_line(lambda: _get_key(stdscr), render,
+                                    "Rename symbol to: ")
+            if new_name:
+                pos = lsp.utf16_offset(buf.current_line, buf.cursor_x)
+                resp = _lsp_wait(lsp_mgr.rename(lsp_open_path, buf.cursor_y,
+                                                pos, new_name))
+                edits = lsp.workspace_edits(resp)
+                status = ("Renamed symbol" if _apply_lsp_edits(buf, edits, "lsp_rename")
+                          else "Nothing to rename")
+            continue
+        if key == "\x0c" and lsp_open_path:  # Ctrl-L - format document
+            edits = lsp.workspace_edits(_lsp_wait(
+                lsp_mgr.formatting(lsp_open_path)))
+            status = ("Formatted" if _apply_lsp_edits(buf, edits, "lsp_format")
+                      else "No formatting available")
+            continue
+        if key == "\x0e" and lsp_open_path:  # Ctrl-N - quick fix
+            resp = _lsp_wait(lsp_mgr.code_action(lsp_open_path))
+            titles = lsp.code_action_titles(resp)
+            if not titles:
+                status = "No quick fixes available"
+            else:
+                choice = _lsp_pick(stdscr, "Quick fix (Esc to cancel)", titles)
+                if choice is not None:
+                    edits = lsp.code_action_edits(resp, choice)
+                    status = ("Quick fix applied" if _apply_lsp_edits(buf, edits, "lsp_fix")
+                              else "Quick fix unavailable")
+            continue
+        if key == "\x15" and lsp_open_path:  # Ctrl-U - signature help
+            pos = lsp.utf16_offset(buf.current_line, buf.cursor_x)
+            text = lsp.signature_text(_lsp_wait(
+                lsp_mgr.signature_help(lsp_open_path, buf.cursor_y, pos)))
+            if text:
+                lsp_sig = text
+                _lsp_message(stdscr, "Signature", text)
+            else:
+                status = "No signature help available"
+            continue
+
         if key == "\x05":  # Ctrl-E - toggle explorer
             if not explorer.visible:
                 # Hidden → show and activate
@@ -1903,6 +2325,8 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     ghost = None
                     last_buffer_change_at = time.monotonic()
                 sug_words = suggest.identifier_words(buf.lines)
+                if lsp_open_path:
+                    lsp_mgr.change(lsp_open_path, "\n".join(buf.lines))
             start, prefix = suggest.word_at(buf.current_line, buf.cursor_x)
             if (settings.get("suggestions_on") and prefix
                     and not _in_double_quoted(buf)
@@ -1910,8 +2334,18 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                              or quick_open.visible or recent_picker.active
                              or image_view_active)):
                 sug.open(language, sug_words, prefix)
+                if lsp_open_path and prefix != lsp_completion_prefix:
+                    lsp_completion_prefix = prefix
+                    lsp_completion = lsp_mgr.completion(
+                        lsp_open_path, buf.cursor_y,
+                        lsp.utf16_offset(buf.current_line, buf.cursor_x))
             else:
                 sug.close()
+                lsp_completion = None
+                lsp_completion_prefix = ""
+    lsp_mgr.close()
+    if term is not None:
+        term.close()
 
 
 def line_number_width(line_count: int) -> int:
@@ -2152,6 +2586,34 @@ HELP_SECTIONS = [
         "Ctrl-O              quick open — fuzzy file search",
         "F5  /  Ctrl-Enter   run current file in a terminal (r rerun, Enter close)",
         "Ctrl-Q              quit (opens a confirmation dialog)",
+    ]),
+    ("LANGUAGE SERVER (when installed)", [
+        "auto                idle start / stop",
+        "Ctrl-K              hover info",
+        "Ctrl-]              go to definition",
+        "Ctrl-T              references",
+        "F2                  rename symbol",
+        "Ctrl-L              format document",
+        "Ctrl-N              quick fix",
+        "Ctrl-U              signature help",
+        "status bar          E/W counts",
+        "STDEDIT_LSP=0       disable LSP",
+    ]),
+    ("INTEGRATED TERMINAL & RUNNER", [
+        "Ctrl-` / Ctrl-^  toggle terminal panel (Ctrl-^ always works)",
+        "F2                  split / unsplit terminal panes",
+        "F3 / F4             new tab / next tab",
+        "F8                  close current tab",
+        "F5 / F6 / F7        run / compile / restart current file",
+        "Shift+F5            stop active run",
+        "Ctrl-F              jump to a compiler error",
+        "F10 / F11           taller / shorter terminal panel",
+        "F9                  copy terminal output",
+        "bracketed paste     paste straight into the shell",
+        "Up / Down           command history",
+        "PgUp / PgDn         scrollback",
+        "Esc                 hide terminal panel",
+        "run.json            ~/.config/stdedit/run.json (commands + env)",
     ]),
     ("FILE TREE (Ctrl-E panel)", [
         "Ctrl-E              open / focus the file tree",
@@ -3130,6 +3592,7 @@ def format_status_bar(
     meter_label="",
     extension_status="",
     transient_status="",
+    lsp_status="",
     icon="",
     width=0,
     git_branch=None,
@@ -3168,6 +3631,8 @@ def format_status_bar(
         extras.append(meter_label)
     if extension_status:
         extras.append(extension_status)
+    if lsp_status:
+        extras.append(lsp_status)
     extra_part = "  ".join(extras)
 
     if width <= 0:

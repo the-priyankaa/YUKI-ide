@@ -227,7 +227,7 @@ def _draw_hero(stdscr, r: Rect, width: int) -> None:
             safe_addstr(stdscr, r.y + i, r.x + 3, line, cp(GREEN_BRIGHT_PAIR, curses.A_BOLD), logo_w - 4)
         if info_x < width - 20:
             _box(stdscr, Rect(r.y + 1, info_x, min(6, r.h - 1), width - info_x - 3))
-            safe_addstr(stdscr, r.y + 2, info_x + 2, "YUKI v0.1.1", cp(GREEN_BRIGHT_PAIR, curses.A_BOLD))
+            safe_addstr(stdscr, r.y + 2, info_x + 2, "YUKI v0.1.2", cp(GREEN_BRIGHT_PAIR, curses.A_BOLD))
             safe_addstr(stdscr, r.y + 3, info_x + 2, "A terminal native IDE", cp(GREEN_PAIR), width - info_x - 5)
             safe_addstr(stdscr, r.y + 4, info_x + 2, "Fast. Lightweight. Focused.", cp(GREEN_PAIR), width - info_x - 5)
             if r.h >= 6:
@@ -262,7 +262,7 @@ def _draw_status(stdscr, r: Rect, ram_label: str, startup_ms: float, project: st
         return
     rows = [
         ("Python", f"{__import__('platform').python_version()}"),
-        ("Yuki", "0.1.1"),
+        ("Yuki", "0.1.2"),
         ("Core", "stdlib"),
         ("Plugins", "opt-in"),
         ("Startup", f"{startup_ms:.1f}ms"),

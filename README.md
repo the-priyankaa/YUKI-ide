@@ -9,7 +9,7 @@ Zero-dependency terminal text editor. Python stdlib only.
 ![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)
 ![Zero Deps](https://img.shields.io/badge/deps-zero-brightgreen)
 ![Tests](https://img.shields.io/badge/tests-788-passing)
-![Version](https://img.shields.io/badge/version-0.1.1-orange)
+![Version](https://img.shields.io/badge/version-0.1.2-orange)
 
 ## Platform Support
 
@@ -90,6 +90,23 @@ candidate, `Esc` dismisses. The scroll wheel moves the selection while
   `~/.config/stdedit/codeium_key`; suggestions silently skip when the key
   is missing or the API is unreachable.
 
+**Integrated Terminal & Code Runner** — embedded PTY shell with ANSI colors,
+bounded scrollback (2000 lines), tabs, an optional split, command history and
+copy/paste. Opens in the workspace directory. `Ctrl+`/`Ctrl+^` shows it;
+`F5` runs the current file, `F6` compiles it, `F7` restarts it, `Shift+F5`
+stops it, and `Ctrl+F` jumps to the next compiler error. Shells and run
+commands are never loaded from the workspace —
+only from `~/.config/stdedit/run.json`. POSIX uses a real PTY; Windows uses
+pipes. Processes die with the editor (process-group kill + thread join).
+
+**Language Server Protocol (LSP)** — optional, zero-dependency client. Install a
+server (rust-analyzer, pyright/pylsp, typescript-language-server, clangd, jdtls,
+gopls) and YUKI starts it on demand, stops it after 5 minutes idle, and shows
+completions, diagnostics, hover, definitions, references, rename, signature
+help, formatting and quick fixes. No server means no change: local suggestions
+keep working. Disable with `STDEDIT_LSP=0`; add servers in
+`core/src/stdedit/lsp.py`.
+
 **Run Current File** (`F5` / `Ctrl-Enter`)
 - Launches the file in an external terminal (kitty, gnome-terminal, …) with
   the right runtime per extension (Python, Node/tsx, gcc/g++, rustc, go, …)
@@ -165,6 +182,47 @@ Ctrl-O              quick open — fuzzy file search
 Ctrl-Q              quit (opens a confirmation dialog:
                     Enter/Space confirm the focused button,
                     s/d/q save / discard / cancel shortcuts)
+```
+
+### Terminal & Code Runner
+
+```
+Ctrl-` / Ctrl-^     show / hide terminal (Ctrl-^ works everywhere)
+F2                  split / unsplit panes
+F3 / F4 / F8        new tab / next tab / close tab
+F5 / F6 / F7        run / compile / restart current file (auto-saves first)
+Shift+F5            stop active run
+Ctrl-F              jump to compiler error
+F10 / F11           taller / shorter terminal panel
+F9                  copy terminal output
+bracketed paste     paste straight into the shell
+Up / Down           command history
+PgUp / PgDn         scrollback
+Esc                 hide terminal
+```
+
+`~/.config/stdedit/run.json` overrides commands and adds environment variables:
+
+```json
+{ "commands": { "python": "python3 -u {file}" }, "env": { "PYTHONDONTWRITEBYTECODE": "1" } }
+```
+
+Placeholders: `{file}`, `{dir}`, `{out}`, `{manifest}`, `{main}`. With no config,
+built-in defaults are used and a missing toolchain reports a status message.
+
+### Language Server (when a server is installed)
+
+```
+auto                server starts on open, stops after idle timeout
+Ctrl-K              hover information
+Ctrl-]              go to definition
+Ctrl-T              list references (Up / Down, Enter)
+F2                  rename symbol
+Ctrl-L              format document
+Ctrl-N              quick fix (pick from available actions)
+Ctrl-U              signature help
+status bar          diagnostic counts + current-line message
+STDEDIT_LSP=0       disable LSP entirely
 ```
 
 ### Image Viewer
