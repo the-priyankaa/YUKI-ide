@@ -92,7 +92,7 @@ def uri_path(uri):
         return None
     try:
         from urllib.parse import unquote, urlparse
-        return unquote(urlparse(str(uri)).path)
+        return os.path.realpath(unquote(urlparse(str(uri)).path))
     except (ValueError, TypeError):
         return None
 
