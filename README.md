@@ -1,7 +1,7 @@
 <!-- Update this file after every feature/keybind change -->
 
 <p align="center">
-  <img src="./imgs/yuki-banner.gif" alt="YUKI IDE" width="100%">
+  <img src="./imgs/yuki-text-code.gif" alt="YUKI IDE" width="100%">
 </p>
 
 Zero-dependency terminal text editor. Python stdlib only.
