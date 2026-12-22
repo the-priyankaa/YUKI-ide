@@ -231,15 +231,16 @@ def _settings_action(key: str, stdscr, buf=None) -> str:
     """Run a Settings → Application action; return a status message."""
     read_key = lambda: _get_key(stdscr)
     render = lambda text: _draw_status_prompt(stdscr, text)
+    confirm = lambda text: _yes_no_prompt(read_key, render, text, default=False)
     if key == "action_uninstall":
         if buf is not None and buf.modified:
             return "Save your file before uninstalling"
-        if not _yes_no_prompt(read_key, render, "Uninstall YUKI? (y/N)"):
+        if not confirm("Remove local YUKI launchers? (y/N)"):
             return "Uninstall cancelled"
         _ok, msg = appops.uninstall()
         return msg
     render("Checking for updates...")
-    _ok, msg = appops.update()
+    _ok, msg = appops.update(confirm=confirm, progress=render)
     return msg
 
 
@@ -1083,8 +1084,9 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                     new_file_picker.open()
                     dashboard_overlay = UI_NEW_FILE
                     continue
-                if key in ("c", "C"):
+                if key in ("c", "C", "\x10"):
                     show_settings = True
+                    settings_idx = _settings_nav_indices(expanded_sections)[0]
                     explorer.visible = False
                     continue
                 if key in ("s", "S"):
@@ -1423,12 +1425,26 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
 
         # --- Mouse events (before all other key handling) ---
         if isinstance(key, tuple) and key[0] == "__mouse__":
-            if dashboard_active:
-                # The dashboard and its overlays don't use the mouse
-                # (buffer/gutter geometry isn't even defined on that base).
-                continue
             global _mouse_dragging, _last_click_time, _click_count
             _, mx, my, bstate = key
+            if show_settings and mx < settings_panel_width and my < height - 2:
+                if bstate & curses.BUTTON1_PRESSED:
+                    rows, start_idx = _settings_display_layout(
+                        expanded_sections, settings_idx, height - 2)
+                    row_pos = start_idx + my
+                    if 0 <= row_pos < len(rows):
+                        row = rows[row_pos]
+                        if row[0] == "header":
+                            _settings_close_others(expanded_sections, row[1])
+                            expanded_sections[row[1]] = not expanded_sections.get(row[1], False)
+                            settings_idx = row[2]
+                        elif row[0] == "item":
+                            settings_idx = row[4]
+                continue
+            if dashboard_active:
+                # Other dashboard overlays don't use the mouse
+                # (buffer/gutter geometry isn't even defined on that base).
+                continue
             # Convert screen coords → buffer coords.
             buf_y = buf.scroll_y + my
             buf_x = buf.scroll_x + (mx - gutter_width - left_offset)
@@ -1452,27 +1468,6 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                 continue
 
             if bstate & curses.BUTTON1_PRESSED:
-                # Click on the settings panel → dropdown interaction.
-                if show_settings and mx < settings_panel_width and my < text_height:
-                    now = time.monotonic()
-                    multi = now - _last_click_time < _CLICK_THRESHOLD
-                    _last_click_time = now
-                    rows, start_idx = _settings_display_layout(
-                        expanded_sections, settings_idx, text_height)
-                    row_pos = start_idx + my
-                    if 0 <= row_pos < len(rows):
-                        row = rows[row_pos]
-                        if row[0] == "header":
-                            if not multi:
-                                if expanded_sections.get(row[1], False):
-                                    expanded_sections[row[1]] = False
-                                else:
-                                    _settings_close_others(expanded_sections, row[1])
-                                    expanded_sections[row[1]] = True
-                            settings_idx = row[2]
-                        elif row[0] == "item":
-                            settings_idx = row[4]
-                    continue
                 # Click in text area only.
                 if (my < text_height
                         and gutter_width + left_offset <= mx < gutter_width + left_offset + text_width):
@@ -1676,7 +1671,8 @@ def _main_loop(stdscr, buf: Buffer, language: str, status: str, selecting: bool,
                         _settings_close_others(expanded_sections, label)
                         expanded_sections[label] = True
                 elif settings.is_action_key(k):
-                    status = _settings_action(k, stdscr, buf)
+                    # An unchanged selection skips the next overlay repaint.
+                    _draw_status_prompt(stdscr, _settings_action(k, stdscr, buf))
                 else:
                     settings.toggle_radio(k)
                     if _setting_key_group(k) == "theme":
@@ -2689,7 +2685,8 @@ HELP_SECTIONS = [
         "Space / Enter       toggle a setting, or expand/collapse a section",
         "▸ / ▾               collapsed / expanded section header",
         "click header        expand / collapse a section",
-        "click setting       select it (Space to toggle)",
+        "click setting       select it (Space to toggle or run)",
+        "Application         update or uninstall YUKI; only Y confirms",
         "q / Esc / Ctrl-P    close settings panel",
     ]),
     ("MOUSE", [
@@ -3254,7 +3251,7 @@ def _draw_settings_overlay(stdscr, selected_idx: int, panel_width: int,
     setting rows underneath it.
     """
     height, width = stdscr.getmaxyx()
-    draw_height = height - 1  # -1 for status bar
+    draw_height = max(1, height - 2)  # Reserve the hint and status rows.
     rows, start_idx = _settings_display_layout(expanded, selected_idx,
                                                draw_height)
 
@@ -3350,8 +3347,8 @@ def _unsaved_changes_prompt(read_key, render=None) -> str:
                 return "cancel"
 
 
-def _yes_no_prompt(read_key, render, message) -> bool:
-    """Single-question confirm. y/Enter -> True; n/Esc -> False.
+def _yes_no_prompt(read_key, render, message, *, default=True) -> bool:
+    """Single-question confirm. Enter accepts the given default.
 
     Any other key re-prompts, mirroring the unsaved-changes flow.
     """
@@ -3363,7 +3360,9 @@ def _yes_no_prompt(read_key, render, message) -> bool:
         except curses.error:
             continue
         if isinstance(k, str):
-            if k in ("y", "Y", "\n", "\r"):
+            if k in ("\n", "\r"):
+                return default
+            if k in ("y", "Y"):
                 return True
             if k in ("n", "N", "\x1b"):
                 return False
