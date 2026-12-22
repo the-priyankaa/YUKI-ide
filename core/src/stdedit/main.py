@@ -124,14 +124,24 @@ def _standalone_bin() -> str:
     return appops.standalone_bin()
 
 
+def _confirm(message):
+    try:
+        return input(message + " ").strip().lower() == "y"
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
 def _cmd_uninstall() -> int:
+    if not _confirm("Remove local YUKI launchers? (y/N)"):
+        print("Uninstall cancelled")
+        return 0
     ok, msg = appops.uninstall()
     print(msg)
     return 0 if ok else 1
 
 
 def _cmd_update() -> int:
-    ok, msg = appops.update()
+    ok, msg = appops.update(confirm=_confirm, progress=print)
     print(msg)
     return 0 if ok else 1
 

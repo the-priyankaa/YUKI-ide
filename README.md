@@ -353,7 +353,10 @@ Ctrl+1              return to the YUKI dashboard
 ```
 `auto-save`, `theme`, and `font family` are collapsible dropdown sections (all collapsed when opened) — `Space`/`Enter` or a click on a section header expands or collapses it. Only one section stays open: opening or navigating to another closes the current one. Within a section, `Space` on any option activates it and turns the others off.
 
-The `APPLICATION` section has two action rows (` > ` marker, no checkbox): `Check for Updates` queries the latest GitHub release and shows the install command without changing files; `Uninstall YUKI` asks for confirmation, then removes only the launchers this project owns plus a standalone `~/.local/bin/yuki` binary. Your files and `~/.config/stdedit/` settings are never deleted. Uninstall refuses to run while a file has unsaved edits. The same two commands exist on the CLI: `yuki update` and `yuki uninstall`.
+Expand `APPLICATION`, select an action, then press Enter or Space. Only `y` or `Y` confirms a change. Enter cancels at the confirmation prompt.
+
+- **Check for Updates** (`yuki update`) checks GitHub for a newer stable release. After confirmation it verifies the platform archive against `SHA256SUMS` before replacing `~/.local/bin/yuki`. For source installations this switches the launcher and its managed aliases to the standalone release. Your checkout stays unchanged. Restart YUKI after updating. If no release is published, the check reports that and leaves the installation alone.
+- **Uninstall YUKI** (`yuki uninstall`) removes the verified local launcher and its managed aliases. It keeps your checkout, virtual environment, documents and `~/.config/stdedit/`. Save edits first. The current session stays open until you quit.
 
 ### Mouse
 
