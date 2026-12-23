@@ -127,7 +127,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.launcher.read_bytes(), b"new")
         self.assertTrue(target.exists())
         self.assertTrue(self.launcher.stat().st_mode & 0o100)
-        self.assertEqual(alias.resolve(), self.launcher)
+        self.assertTrue(alias.samefile(self.launcher))
 
     def test_offline(self):
         def offline(*_a, **_k):
