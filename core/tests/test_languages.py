@@ -511,7 +511,7 @@ class TestVersion(unittest.TestCase):
         from stdedit.main import main
         from stdedit.version import VERSION
 
-        self.assertEqual(VERSION, "0.1.3")
+        self.assertEqual(VERSION, "0.1.4")
         output = StringIO()
         with redirect_stdout(output):
             result = main(["--version"])
