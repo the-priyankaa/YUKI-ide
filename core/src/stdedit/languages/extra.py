@@ -1,5 +1,7 @@
 """Optional language specs loaded lazily by schema.py."""
 
+import re
+
 EXTRA_LANGUAGES = {
     "kotlin": {
         "extensions": [".kt", ".kts"],
@@ -718,4 +720,173 @@ EXTRA_LANGUAGES.update({
             ("function", r"\\[a-zA-Z]+\*?(?=\{|\[)"),
         ],
     },
+})
+
+
+_C_COMMENT = r"//.*|/\*.*?\*/"
+_ML_COMMENT = r"--.*|\{-.*?-\}"
+_DOUBLE = r'"(?:[^"\\]|\\.)*"'
+_QUOTED = _DOUBLE + r"|'(?:[^'\\]|\\.)*'"
+_NUMBER = r"\b(?:0[xX][\da-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?[uUfF]?)\b"
+_HDL_NUMBER = r"\b\d*'[sS]?[bBoOdDhH][\da-fA-F_xXzZ]+|" + _NUMBER
+_CALL = r"\b[A-Za-z_]\w*(?=\s*\()"
+_PARENS = (r"\([^()]*(?:\([^()]*\)[^()]*)*$", r"\)")
+_LAYOUT = (r"(?:=|->|\b(?:of|let|then|else|where|do))$", r"\b(?:in|else)\b")
+_VERILOG = "module endmodule input output inout wire reg assign always initial begin end if else case endcase default for while generate endgenerate parameter localparam posedge negedge function endfunction task endtask"
+_HDL = (r"\bbegin\b(?:\s*:\s*\w+)?$|^\s*(?:module|interface|class|package)\b.*;$",
+        r"\bend(?:module|interface|class|package|case|function|task)?\b")
+_ML = "let rec and type module open include external exception switch if else for in while try catch as mutable private true false"
+_SCHEME = "define lambda let let* letrec if cond else begin set! quote quasiquote and or case do define-syntax syntax-rules"
+
+
+def _spec(extensions, keywords, types="", *, size=2, comment=_C_COMMENT,
+          indent=(r"\{$", r"\}"), string=_QUOTED, insensitive=False,
+          number=_NUMBER, extra=()):
+    """Build completion and highlighting rules from the same vocabulary."""
+    def words(items):
+        choices = "|".join(map(re.escape, items))
+        if insensitive:
+            choices = f"(?i:{choices})"
+        boundary = r"[\w!?*/-]" if indent == _PARENS else r"\w"
+        return rf"(?<!{boundary})(?:{choices})(?!{boundary})"
+
+    keys = keywords.split()
+    rules = [("comment", comment), ("string", string), *extra, ("keyword", words(keys))]
+    if types:
+        rules.append(("type", words(types.split())))
+    rules.extend([("number", number), ("function", _CALL)])
+    return {
+        "extensions": extensions.split(),
+        "keywords": keys + types.split(),
+        "indent": {"size": size, "increase": indent[0], "decrease": indent[1]},
+        "rules": rules,
+    }
+
+
+EXTRA_LANGUAGES.update({
+    "d": _spec(".d .di", "module import alias auto class struct interface enum template mixin "
+               "immutable const shared static public private protected override this new return "
+               "if else foreach foreach_reverse for while switch case break continue in out "
+               "scope version unittest assert try catch throw true false null",
+               "void bool byte int uint long float double char string size_t", size=4,
+               comment=_C_COMMENT + r"|/\+.*?\+/"),
+    "clojure": _spec(".clj .cljs .cljc .edn", "defn defn- def defmacro fn ns require import "
+                     "let if when cond do loop recur for doseq try catch throw true false nil "
+                     "and or not map reduce filter println", comment=r";.*", indent=_PARENS,
+                     string=_DOUBLE, extra=[("type", r"::?[\w./!?-]+")]),
+    "less": _spec(".less", "when and not true false important import media extend each "
+                  "color background display width height margin padding border font-size",
+                  extra=[("type", r"@[\w-]+|#[a-fA-F0-9]{3,8}\b")],
+                  number=r"\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s)?"),
+    "gdscript": _spec(".gd .gdscript", "extends class_name class func var const enum signal "
+                      "static export onready preload load await yield if elif else match for "
+                      "while in is as pass return break continue self super true false null",
+                      "int float bool String Array Dictionary Vector2 Vector3 Node Node2D",
+                      size=4, comment=r"#.*", indent=(r":\s*(?:#.*)?$", r"(?:elif|else)\b")),
+    "glsl": _spec(".glsl .vert .frag .geom .tesc .tese .comp .vsh .fsh",
+                  "uniform varying attribute layout in out inout const precision highp mediump "
+                  "lowp struct buffer flat smooth if else for while return discard true false "
+                  "#version #extension #define #ifdef #ifndef #endif",
+                  "void bool int uint float double vec2 vec3 vec4 ivec2 ivec3 ivec4 mat2 mat3 mat4 sampler2D",
+                  size=4),
+    "wgsl": _spec(".wgsl", "fn var let const override struct alias enable return if else "
+                  "switch case default loop continuing for while break continue discard true false "
+                  "vertex fragment compute group binding location builtin uniform storage",
+                  "bool i32 u32 f32 f16 vec2 vec3 vec4 mat4x4 array sampler texture_2d", size=4),
+    "protobuf": _spec(".proto", "syntax edition package import public weak option message enum "
+                      "service rpc returns stream oneof repeated optional required reserved "
+                      "extensions extend map true false",
+                      "double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string bytes"),
+    "prisma": _spec(".prisma", "model enum type datasource generator provider url relation "
+                    "default id unique index map updatedAt autoincrement env true false null",
+                    "String Boolean Int BigInt Float Decimal DateTime Json Bytes Unsupported", string=_DOUBLE),
+    "haxe": _spec(".hx", "package import using class interface abstract enum typedef extends "
+                  "implements public private static inline override function var final new this "
+                  "return if else for in while switch case default try catch throw true false null",
+                  "Int Float Bool String Array Void Dynamic Null", size=4),
+    "vala": _spec(".vala .vapi", "using namespace class interface struct enum public private "
+                  "protected static virtual override abstract signal delegate async yield owned "
+                  "unowned weak var new this get set if else foreach in while return true false null",
+                  "void bool int uint long double float char string Object", size=4),
+    "crystal": _spec(".cr", "def end class module struct enum lib fun macro alias abstract "
+                     "include extend require private protected if elsif else unless while until "
+                     "case when do begin rescue ensure yield return self true false nil",
+                     "Int32 Int64 Float64 String Bool Array Hash Nil", comment=r"#.*",
+                     indent=(r"^\s*(?:def|class|module|struct|enum|lib|macro|if|unless|while|until|case|when|begin|else|elsif|rescue|ensure)\b|\bdo(?:\s*\|.*\|)?$",
+                             r"(?:end|else|elsif|when|rescue|ensure)\b")),
+    "awk": _spec(".awk .gawk .mawk", "BEGIN END BEGINFILE ENDFILE function if else for in "
+                 "while do break continue return exit next nextfile delete print printf getline "
+                 "NF NR FS OFS RS ORS FILENAME FNR sub gsub split match length", size=4,
+                 comment=r"#.*", string=_DOUBLE, extra=[("type", r"\$\d+")]),
+    "fortran": _spec(".f .for .ftn .f77 .f90 .f95 .f03 .f08 .f18",
+                     "program module use implicit none contains subroutine function result "
+                     "parameter intent in out inout allocatable allocate deallocate if then else "
+                     "do while select case end return call print read write stop cycle exit",
+                     "integer real complex logical character double precision", insensitive=True,
+                     comment=r"!.*|^[cC*]\s.*",
+                     indent=(r"(?i)^\s*(?:program|module|subroutine|function|do|select|else|contains)\b|\bthen$", r"(?i)(?:end\w*|else)\b")),
+    "cobol": _spec(".cob .cbl .cpy .cobol", "IDENTIFICATION DIVISION PROGRAM-ID ENVIRONMENT "
+                   "DATA WORKING-STORAGE SECTION PROCEDURE PIC PICTURE VALUE MOVE TO DISPLAY "
+                   "ACCEPT PERFORM UNTIL IF ELSE END-IF END-PERFORM EVALUATE WHEN END-EVALUATE "
+                   "COMPUTE ADD SUBTRACT CALL STOP RUN GOBACK", size=4, insensitive=True,
+                   comment=r"\*>.*|^.{6}\*.*",
+                   indent=(r"(?i)^\s*(?:IF|ELSE|EVALUATE|WHEN|PERFORM UNTIL)\b", r"(?i)(?:END-|ELSE\b)")),
+    "pascal": _spec(".pas .pp .dpr .lpr", "program unit uses interface implementation begin "
+                    "end var const type procedure function record class array of if then else "
+                    "case for to downto do while repeat until try except finally true false nil",
+                    "integer real boolean char string", insensitive=True, comment=r"//.*|\{.*?\}|\(\*.*?\*\)",
+                    indent=(r"(?i)\b(?:begin|then|else|do|repeat|record|try|of)$", r"(?i)(?:end|else|until)\b")),
+    "ada": _spec(".adb .ads .ada", "with use package body is procedure function return "
+                 "begin end declare type subtype record array of constant in out if then elsif "
+                 "else loop for while case when others null exception raise task private",
+                 "Integer Boolean Float String Character", size=3, insensitive=True, comment=r"--.*",
+                 indent=(r"(?i)\b(?:begin|is|then|else|declare|record|loop|exception)$|=>$", r"(?i)(?:end|else|elsif|when)\b")),
+    "lisp": _spec(".lisp .lsp .cl .asd", "defun defvar defparameter defmacro defclass "
+                  "defmethod defpackage in-package lambda let let* if cond when unless loop "
+                  "progn quote setf setq and or not nil t car cdr cons list format",
+                  insensitive=True, comment=r";.*|#\|.*?\|#", string=_DOUBLE, indent=_PARENS),
+    "scheme": _spec(".scm .ss .sld", _SCHEME + " display newline import library",
+                    comment=r";.*|#\|.*?\|#", string=_DOUBLE, indent=_PARENS),
+    "racket": _spec(".rkt .rktl .rktd", _SCHEME + " lang require provide module struct "
+                    "match for define/contract displayln", comment=r";.*|#\|.*?\|#",
+                    string=_DOUBLE, indent=_PARENS),
+    "elm": _spec(".elm", "module exposing import as type alias port if then else case of let in "
+                 "infix True False", "Int Float Bool String Char List Maybe Result",
+                 size=4, comment=_ML_COMMENT, indent=_LAYOUT),
+    "purescript": _spec(".purs", "module where import hiding as data newtype type class "
+                        "instance derive foreign forall if then else case of let in do ado true false",
+                        "Int Number String Boolean Array Unit", comment=_ML_COMMENT, indent=_LAYOUT),
+    "reasonml": _spec(".re .rei", _ML + " fun function match with pub",
+                      "int float string bool char unit list array option"),
+    "rescript": _spec(".res .resi", _ML + " async await assert",
+                      "int float string bool unit array option result"),
+    "nix": _spec(".nix", "let in inherit rec with assert if then else or true false null "
+                 "import builtins throw", comment=r"#.*|/\*.*?\*/",
+                 indent=(r"[\[{]$|\blet$", r"[\]}]|in\b")),
+    "dhall": _spec(".dhall", "let in if then else forall assert merge missing toMap "
+                   "as using with True False", "Type Kind Bool Natural Integer Double Text List Optional Some None",
+                   comment=_ML_COMMENT, indent=(r"[={\[]$|(?:->|then|else)$", r"[\]}]|in\b")),
+    "vhdl": _spec(".vhd .vhdl", "library use entity is port generic in out inout architecture "
+                  "of signal variable constant component process begin end if then elsif else "
+                  "case when others loop for generate map wait rising_edge downto to",
+                  "std_logic std_logic_vector integer boolean bit signed unsigned",
+                  insensitive=True, comment=r"--.*",
+                  indent=(r"(?i)\b(?:is|begin|then|else|loop|generate)$|\($", r"(?i)(?:end|else|elsif)\b|\)")),
+    "verilog": _spec(".v .vh", _VERILOG, "integer real time", indent=_HDL, string=_DOUBLE,
+                     number=_HDL_NUMBER),
+    "systemverilog": _spec(".sv .svh", _VERILOG + " always_ff always_comb always_latch "
+                           "interface endinterface modport class endclass package endpackage "
+                           "typedef struct enum assert property import virtual unique constraint",
+                           "logic bit int byte shortint longint integer string time", indent=_HDL,
+                           string=_DOUBLE, number=_HDL_NUMBER),
+    "cuda": _spec(".cu .cuh", "__global__ __device__ __host__ __shared__ __constant__ "
+                  "__managed__ __syncthreads threadIdx blockIdx blockDim gridDim warpSize "
+                  "const static extern struct class template typename auto namespace if else "
+                  "for while switch case break continue return true false",
+                  "void bool char int unsigned long float double size_t dim3 float4", size=4),
+    "wat": _spec(".wat .wast", "module func param result local global import export start "
+                 "memory data table elem type mut block loop if then else end br br_if call "
+                 "return drop select unreachable const get set add sub mul load store",
+                 "i32 i64 f32 f64 v128 funcref externref", comment=r";;.*|\(;.*?;\)",
+                 string=_DOUBLE, indent=_PARENS),
 })

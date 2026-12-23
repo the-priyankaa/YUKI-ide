@@ -423,6 +423,86 @@ class TestExtraLanguages(unittest.TestCase):
                 self.assertIn("string", kinds)
 
 
+class TestAdditionalLanguages(unittest.TestCase):
+    # Label, extension, completion, comment, block opener, indent width.
+    CASES = (
+        ("D", "d", "module", "//", "struct S {", 4),
+        ("Clojure", "clj", "defn", ";", "(defn f [x]", 2),
+        ("LESS", "less", "when", "//", ".box {", 2),
+        ("GDScript", "gd", "func", "#", "func run():", 4),
+        ("GLSL", "frag", "uniform", "//", "void main() {", 4),
+        ("WGSL", "wgsl", "fn", "//", "fn main() {", 4),
+        ("Protobuf", "proto", "message", "//", "message M {", 2),
+        ("Prisma", "prisma", "model", "//", "model User {", 2),
+        ("Haxe", "hx", "class", "//", "class Main {", 4),
+        ("Vala", "vala", "namespace", "//", "namespace App {", 4),
+        ("Crystal", "cr", "def", "#", "def run", 2),
+        ("AWK", "awk", "BEGIN", "#", "BEGIN {", 4),
+        ("Fortran", "F90", "program", "!", "IF (ok) THEN", 2),
+        ("COBOL", "cbl", "DISPLAY", "*>", "IF X = 1", 4),
+        ("Pascal", "pas", "procedure", "//", "BEGIN", 2),
+        ("Ada", "adb", "procedure", "--", "begin", 3),
+        ("Lisp", "lisp", "defun", ";", "(defun f (x)", 2),
+        ("Scheme", "scm", "define", ";", "(define (f x)", 2),
+        ("Racket", "rkt", "require", ";", "(define (f x)", 2),
+        ("Elm", "elm", "module", "--", "main =", 4),
+        ("PureScript", "purs", "module", "--", "module Main where", 2),
+        ("ReasonML", "re", "let", "//", "let f = x => {", 2),
+        ("ReScript", "res", "let", "//", "let f = x => {", 2),
+        ("Nix", "nix", "inherit", "#", "{", 2),
+        ("Dhall", "dhall", "let", "--", "let x =", 2),
+        ("VHDL", "vhd", "entity", "--", "entity test is", 2),
+        ("Verilog", "v", "module", "//", "module top;", 2),
+        ("SystemVerilog", "sv", "always_ff", "//", "always_comb begin", 2),
+        ("CUDA", "cu", "__global__", "//", "__global__ void f() {", 4),
+        ("WAT", "wat", "module", ";;", "(module", 2),
+    )
+
+    def test_detection_labels_and_completion(self):
+        from stdedit.suggest import candidates
+        for label, ext, word, *_ in self.CASES:
+            with self.subTest(label=label):
+                lang = detect_language("dir/example." + ext)
+                self.assertEqual(lang, label.lower())
+                self.assertEqual(language_label(lang), label)
+                self.assertIn(word, candidates(lang, {}, word[:2]))
+
+    def test_exact_spans_and_comments(self):
+        for label, _, word, comment, *_ in self.CASES:
+            with self.subTest(label=label):
+                line = f'{word} "{comment}" 42 {comment} {word}'
+                spans = tokenize(line, label.lower())
+                self.assertEqual([(line[a:b], kind) for a, b, kind in spans], [
+                    (word, "keyword"), (f'"{comment}"', "string"),
+                    ("42", "number"), (f"{comment} {word}", "comment")])
+
+    def test_newline_indent(self):
+        from stdedit.buffer import Buffer
+        for label, _, _, _, line, width in self.CASES:
+            with self.subTest(label=label):
+                buf = Buffer()
+                buf.configure_for_language(label.lower())
+                buf.lines = [line]
+                buf.move_to(len(line), 0)
+                buf.insert_newline()
+                self.assertEqual(buf.lines[1], " " * width)
+
+    def test_aliases_and_existing_precedence(self):
+        for filename, lang in {"x.cljc": "clojure", "x.vert": "glsl", "x.ads": "ada",
+                               "x.svh": "systemverilog", "x.cuh": "cuda", "x.resi": "rescript",
+                               "tsconfig.json": "jsonc", "x.C": "cpp", "x.fs": "fsharp"}.items():
+            self.assertEqual(detect_language(filename), lang, filename)
+
+    def test_language_specific_tokens(self):
+        for lang, text, kind in (
+            ("racket", "define/contract", "keyword"), ("scheme", "set!", "keyword"),
+            ("clojure", "defn-", "keyword"), ("fortran", "PrOgRaM", "keyword"),
+            ("cobol", "program-id", "keyword"), ("systemverilog", "8'hFF", "number"),
+            ("less", "@accent", "type"), ("wat", "(; note ;)", "comment"),
+        ):
+            self.assertEqual(tokenize(text, lang), [(0, len(text), kind)], text)
+
+
 class TestVersion(unittest.TestCase):
     def test_cli_version_matches_constant(self):
         from contextlib import redirect_stdout

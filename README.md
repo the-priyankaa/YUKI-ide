@@ -8,7 +8,7 @@ Zero-dependency terminal text editor. Python stdlib only.
 
 ![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)
 ![Zero Deps](https://img.shields.io/badge/deps-zero-brightgreen)
-![Tests](https://img.shields.io/badge/tests-788-passing)
+![Tests](https://img.shields.io/badge/tests-934%20total-blue)
 ![Version](https://img.shields.io/badge/version-0.1.3-orange)
 
 ## Platform Support
@@ -47,7 +47,7 @@ Standalone commands: `yuki --version`, `yuki update`, `yuki uninstall`. Source/d
 - Find (`Ctrl-F`) and Replace All (`Ctrl-R`) with live highlighting
 - Large file support (8 MB+): memory-mapped reads, compact byte-array storage
 
-**Syntax Highlighting** — 17 languages: Python, JavaScript, TypeScript, HTML, CSS, C, C++, Java, Rust, Go, JSON, YAML, Markdown, Shell, SQL, XML, plaintext
+**Syntax Highlighting** — 84 languages and formats, plus plaintext (85 modes). New modes include D, Clojure, LESS, GDScript, GLSL, WGSL, Protobuf, Prisma, Haxe, Vala, Crystal, AWK, Fortran, COBOL, Pascal, Ada, Lisp, Scheme, Racket, Elm, PureScript, ReasonML, ReScript, Nix, Dhall, VHDL, Verilog, SystemVerilog, CUDA and WAT.
 
 **Themes** — 15 built-in color themes: default, Monokai, Dracula, Solarized Dark, Solarized Light, Nord, One Dark, Tokyo Night, Gruvbox Dark, Catppuccin Mocha, Rose Pine, GitHub Light, Zenburn, Everforest, Ayu
 
@@ -584,7 +584,8 @@ src/stdedit/
 ├── settings.py          Persistent editor settings (JSON)
 ├── themes.py            Color themes (syntax, git, diff palettes)
 ├── languages/
-│   └── schema.py        Regex tokenizer + language detection (17 languages)
+│   ├── schema.py        Regex tokenizer + language detection (85 modes)
+│   └── extra.py         Lazily loaded language definitions
 ├── extensions/
 │   ├── api.py           Extension API (commands, keybinds, lifecycle)
 │   └── loader.py        Extension discovery & lazy loading
